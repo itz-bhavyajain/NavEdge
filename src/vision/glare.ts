@@ -10,9 +10,14 @@ export interface GlareResult {
 /**
  * Pure pixel luminance check on a small eye-region RGBA buffer.
  * - glareDetected: > 18% of pixels near saturation (luminance > 235)
- * - darkEyesDetected: mean luminance < 52 (dark/tinted sunglasses over eye region)
+ * - darkEyesDetected: true ONLY when eye region is very dark (< 24) OR
+ *   significantly darker than cheek skin (eyeLum < 55 && eyeLum / cheekLum < 0.55),
+ *   preventing false positives in dim indoor lighting with transparent glasses.
  */
-export function analyzeEyeGlare(rgbaPixels: Uint8ClampedArray): GlareResult {
+export function analyzeEyeGlare(
+  rgbaPixels: Uint8ClampedArray,
+  cheekLuminance?: number,
+): GlareResult {
   const totalPixels = Math.floor(rgbaPixels.length / 4);
   if (totalPixels === 0) {
     return { glareDetected: false, saturatedRatio: 0, darkEyesDetected: false, meanLuminance: 128 };
@@ -33,10 +38,15 @@ export function analyzeEyeGlare(rgbaPixels: Uint8ClampedArray): GlareResult {
 
   const saturatedRatio = saturated / totalPixels;
   const meanLuminance = sumLum / totalPixels;
+  const darkEyesDetected =
+    cheekLuminance !== undefined && cheekLuminance > 35
+      ? meanLuminance < 55 && meanLuminance / cheekLuminance < 0.55
+      : meanLuminance < 24;
+
   return {
     glareDetected: saturatedRatio > 0.18,
     saturatedRatio,
-    darkEyesDetected: meanLuminance < 52,
+    darkEyesDetected,
     meanLuminance,
   };
 }
@@ -91,5 +101,22 @@ export function sampleVideoEyeGlare(
 
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 16, 8);
   const imgData = ctx.getImageData(0, 0, 16, 8);
-  return analyzeEyeGlare(imgData.data);
+
+  // Sample a small patch below the eyes (cheek/nose bridge) to compare against eye-lens darkness
+  const nose = landmarks[1];
+  let cheekLum: number | undefined;
+  if (nose) {
+    const cx = Math.max(0, Math.min(video.videoWidth - 8, nose.x * video.videoWidth - 4));
+    const cy = Math.max(0, Math.min(video.videoHeight - 4, nose.y * video.videoHeight));
+    ctx.drawImage(video, cx, cy, 8, 4, 0, 0, 8, 4);
+    const cheekData = ctx.getImageData(0, 0, 8, 4).data;
+    let sum = 0;
+    const count = Math.floor(cheekData.length / 4);
+    for (let i = 0; i < cheekData.length; i += 4) {
+      sum += 0.299 * (cheekData[i] ?? 0) + 0.587 * (cheekData[i + 1] ?? 0) + 0.114 * (cheekData[i + 2] ?? 0);
+    }
+    if (count > 0) cheekLum = sum / count;
+  }
+
+  return analyzeEyeGlare(imgData.data, cheekLum);
 }

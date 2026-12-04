@@ -42,7 +42,7 @@ export const DriverCameraStage: React.FC<DriverCameraStageProps> = ({
 
       {/* Tinted Sunglasses Warning */}
       {!isBackup && hud.faceDetected && hud.sunglassesDetected && (
-        <div className="absolute bottom-3 left-3 right-3 z-20 px-3.5 py-2 rounded-xl bg-cockpit-amber/20 border border-cockpit-amber text-cockpit-amber text-xs font-semibold backdrop-blur-md">
+        <div className="absolute bottom-3 left-3 right-3 z-20 px-3.5 py-2 rounded-xl bg-cockpit-bg/90 border border-cockpit-amber text-amber-200 text-xs font-semibold backdrop-blur-md shadow-lg">
           Tinted sunglasses detected — Eye tracking and drowsiness alerts may not be accurate. Kindly
           make sure the eyes are visible.
         </div>

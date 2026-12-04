@@ -143,14 +143,18 @@ describe('EAR math & fusion modes', () => {
 });
 
 describe('Glare & tinted sunglasses detection', () => {
-  it('flags glare when > 18% saturated, and darkEyesDetected when mean luminance < 52', () => {
+  it('flags glare when > 18% saturated, and darkEyesDetected only when eyes are much darker than cheek', () => {
     const bright = new Uint8ClampedArray(16 * 4).fill(250);
     expect(analyzeEyeGlare(bright).glareDetected).toBe(true);
     expect(analyzeEyeGlare(bright).darkEyesDetected).toBe(false);
 
-    const tinted = new Uint8ClampedArray(16 * 4).fill(25);
-    expect(analyzeEyeGlare(tinted).glareDetected).toBe(false);
-    expect(analyzeEyeGlare(tinted).darkEyesDetected).toBe(true);
+    // Dim indoor room with transparent glasses: both eyes (~42) and cheek (~50) are dim -> NOT sunglasses
+    const dimTransparent = new Uint8ClampedArray(16 * 4).fill(42);
+    expect(analyzeEyeGlare(dimTransparent, 50).darkEyesDetected).toBe(false);
+
+    // Dark tinted sunglasses: eyes (~30) much darker than lit cheek (~110) -> sunglasses!
+    const tinted = new Uint8ClampedArray(16 * 4).fill(30);
+    expect(analyzeEyeGlare(tinted, 110).darkEyesDetected).toBe(true);
   });
 });
 
