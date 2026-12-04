@@ -1,4 +1,4 @@
-import type { EdgeSettings, VehicleSlice } from '../types/edge';
+import type { EdgeSettings, MeshHazard, VehicleSlice } from '../types/edge';
 import {
   createEmptyPoseProfile,
   type PersonalPoseProfile,
@@ -8,6 +8,18 @@ export const SHARED_CONFIG_STORAGE_KEY = 'navedge_shared_config_v1';
 export const POSE_PROFILE_STORAGE_KEY = 'navedge_pose_profile_v1';
 export const SYNC_CHANNEL_NAME = 'navedge_live_sync';
 
+export interface RoadSyncConfig {
+  imuFilterEnabled: boolean;
+  ttcWarningThresholdSec: number;
+  overspeedLimitKmh: number;
+  duskSim: boolean;
+}
+
+export interface MeshSyncConfig {
+  hazards: MeshHazard[];
+  spoofsBlocked: number;
+}
+
 export interface SharedSyncPayload {
   type: 'CONFIG_SYNC';
   updatedAt: number;
@@ -16,6 +28,8 @@ export interface SharedSyncPayload {
   vehicle?: Partial<VehicleSlice>;
   isOnline?: boolean;
   poseProfile?: PersonalPoseProfile;
+  roadConfig?: Partial<RoadSyncConfig>;
+  meshState?: Partial<MeshSyncConfig>;
 }
 
 export function loadSharedConfig(): Partial<SharedSyncPayload> | null {
@@ -99,6 +113,10 @@ export function publishSharedConfig(payload: Omit<SharedSyncPayload, 'type' | 'u
       vehicle: { ...(existing.vehicle ?? {}), ...(full.vehicle ?? {}) },
       isOnline: full.isOnline ?? existing.isOnline,
       poseProfile: full.poseProfile ?? existing.poseProfile,
+      roadConfig: full.roadConfig
+        ? { ...(existing.roadConfig ?? {}), ...full.roadConfig }
+        : existing.roadConfig,
+      meshState: full.meshState ?? existing.meshState,
     };
     localStorage.setItem(SHARED_CONFIG_STORAGE_KEY, JSON.stringify(merged));
     if (full.poseProfile) {

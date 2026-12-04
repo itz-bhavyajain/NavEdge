@@ -87,22 +87,88 @@ export interface BenchmarkSummary {
   lastRecordedAt: number | null;
 }
 
-// Reserved slices for Module 2 & Module 3 (typed empty defaults)
+export type RoadInputSource = 'SIMULATOR' | 'VIDEO_UPLOAD' | 'EXTERNAL_CAMERA';
+
+export type RoadScenarioId =
+  | 'NORMAL_TRAFFIC'
+  | 'TWO_WHEELER_CUT_IN'
+  | 'STALLED_VEHICLE'
+  | 'PEDESTRIAN_DUSK'
+  | 'SAFE_PARALLEL_PASS'
+  | 'DEFENSIVE_BRAKE';
+
+export interface RoadDetection {
+  id: string;
+  label: 'Pedestrian' | 'Two-Wheeler' | 'Vehicle';
+  rawLabel: string;
+  confidence: number;
+  distanceM: number | null;
+  ttcSeconds: number | null;
+  inEgoCorridorPct: number;
+  suppressedByImu: boolean;
+  box: { x: number; y: number; w: number; h: number }; // normalized 0..1
+}
+
 export interface RoadSlice {
+  source: RoadInputSource;
+  activeScenario: RoadScenarioId;
   ttcSeconds: number | null;
   imu: { ax: number; ay: number; az: number; yawRate: number } | null;
-  detections: Array<{
-    id: string;
-    label: string;
-    confidence: number;
-    distanceM: number | null;
-  }>;
+  imuFilterEnabled: boolean;
+  ttcWarningThresholdSec: number;
+  overspeedLimitKmh: number;
+  duskSim: boolean;
+  suppressedCutIns: number;
+  defensiveBrakesCount: number;
+  roadLatencyMs: number;
+  roadFps: number;
+  roadDelegate: DelegateType;
+  activeRoadAlert: string | null;
+  detections: RoadDetection[];
+}
+
+export interface MeshHazard {
+  id: string;
+  type: 'Stalled Vehicle' | 'Waterlogging' | 'Roadblock / Dug-up Lane' | 'Queue Bottleneck';
+  distanceM: number;
+  corroborations: number;
+  tokens: string[];
+  status: 'UNVERIFIED' | 'VERIFIED';
+  gridCell: string;
+  ttlSec: number;
+  createdAt: number;
+}
+
+export interface MqttLogEntry {
+  id: string;
+  timestamp: number;
+  topic: string;
+  status: 'PUBLISHED' | 'QUEUED_OFFLINE' | 'BLOCKED_SPOOF' | 'FLUSHED';
+  payload: {
+    gridCell: string;
+    hazardType: string;
+    corroborations: number;
+    ttlSec: number;
+    videoSaved: false;
+  };
 }
 
 export interface MeshSlice {
-  hazards: Array<{ id: string; type: string; distanceM: number; corroboratedBy: number }>;
-  vehicles: Array<{ id: string; distanceM: number }>;
-  queuedMessages: Array<{ id: string; topic: string; createdAt: number }>;
+  hazards: MeshHazard[];
+  vehicles: Array<{ id: string; model: string; distanceM: number; lane: number; speedKmh: number }>;
+  queuedMessages: Array<{
+    id: string;
+    topic: string;
+    hazardType: MeshHazard['type'];
+    distanceM: number;
+    token: string;
+    gridCell: string;
+    createdAt: number;
+  }>;
+  mqttLog: MqttLogEntry[];
+  spoofsBlocked: number;
+  signalMode: 'NORMAL_30S' | 'ADAPTIVE_50S';
+  approachingCount: number;
 }
 
 export interface AppSlice {
@@ -151,4 +217,7 @@ export type EdgeAction =
   | { type: 'SET_DELEGATE'; payload: DelegateType }
   | { type: 'ADJUST_SCORE'; payload: number }
   | { type: 'SET_BENCHMARK_SUMMARY'; payload: BenchmarkSummary }
+  | { type: 'UPDATE_ROAD'; payload: Partial<RoadSlice> }
+  | { type: 'INCREMENT_ROAD_SUPPRESSION' }
+  | { type: 'UPDATE_MESH'; payload: Partial<MeshSlice> }
   | { type: 'RESET_SESSION' };

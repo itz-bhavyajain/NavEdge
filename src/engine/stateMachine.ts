@@ -609,7 +609,9 @@ export class DmsStateMachine {
         (this.lastKnownPitch >= DISTRACTION_LIMITS_DEG.phoneInHandPitchFloor ||
           this.lastKnownEyeLookDown >= DISTRACTION_LIMITS_DEG.phoneInHandEyeLookDown);
 
-    const effectiveMouthOccluded = Boolean(input.mouthOccluded || input.trainedHandYawnMatch);
+    const phoneOnEarBlockingYawn = Boolean(input.handNearEar && !input.mouthOccluded);
+    const effectiveMouthOccluded =
+      !phoneOnEarBlockingYawn && Boolean(input.mouthOccluded || input.trainedHandYawnMatch);
     if (effectiveMouthOccluded) {
       this.mouthOccludedGraceUntilMs = timestampMs + 1200;
     }

@@ -295,12 +295,16 @@ export function matchesTrainedPhoneOnEar(
  */
 export function matchesTrainedHandYawn(
   profile: PersonalPoseProfile,
-  current: Pick<PoseFeatureVector, 'earAvg' | 'pitch' | 'handDetected' | 'handMouthOverlap'>,
+  current: Pick<PoseFeatureVector, 'earAvg' | 'pitch' | 'handDetected' | 'handMouthOverlap'> & {
+    handEarOverlap?: number;
+  },
 ): boolean {
   const trained = profile.mouth.mouthHandYawn;
   if (!trained || current.handDetected < 0.5) return false;
-  if (current.handMouthOverlap >= 0.5) return true;
-  const earClose = Math.abs(current.earAvg - trained.medians.earAvg) <= 0.08;
-  const pitchClose = Math.abs(current.pitch - trained.medians.pitch) <= 10;
+  // Strictly require hand over mouth, and never match when hand is on the ear
+  if ((current.handEarOverlap ?? 0) >= 0.5) return false;
+  if (current.handMouthOverlap < 0.5) return false;
+  const earClose = Math.abs(current.earAvg - trained.medians.earAvg) <= 0.12;
+  const pitchClose = Math.abs(current.pitch - trained.medians.pitch) <= 15;
   return earClose && pitchClose;
 }

@@ -6,8 +6,9 @@ export interface EdgeEventBusMap {
   'dms:yawn': { durationSec: number; timestamp: number };
   'system:network-change': { isOnline: boolean; timestamp: number };
   'system:event-logged': EdgeEvent;
-  // Reserved future events for Modules 2 & 3
+  // Module 2 & Module 3 events
   'road:ttc-warning': { ttcSeconds: number; label: string };
+  'road:stalled-vehicle': { distanceM: number; gridCell: string; timestamp: number };
   'mesh:hazard-received': { id: string; type: string; distanceM: number };
 }
 

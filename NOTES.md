@@ -78,3 +78,27 @@
 - **Minimal Driver Header (`/`):** Removed engineering status pills from `/` top header while keeping Brand, `Admin Lab ↗`, `CLOCK`, `SESSION`, `driverState`, and the 4 navigation tabs.
 - **Reversing (`[R]`) & Low-Speed (`< 25 km/h`):** Added `DriverVehicleBar.tsx` on `/` with `←`/`→` speed control (`0–120 km/h`) and `[R]` Reverse Gear toggle. Reversing ignores all side/back look alerts; `< 25 km/h` chimes once per side look without escalating to `VOICE`/`URGENT`.
 - **Side/Back Look & Hand-Yawn Tuning:** Increased side/back look timers to `10.0 s / 13.0 s / 16.0 s`, and tuned hand-yawn precursors (`jawOpen > 0.20`, `mar > 0.35`, `0.7 s` clue confirm).
+
+
+## Module 2 — Road Vision (TTC + IMU Ego-Motion Filter)
+- **PoC vs Production Model:** Browser PoC runs MediaPipe `ObjectDetector` (`efficientdet_lite0.tflite` INT8, bundled locally at `/models/efficientdet_lite0.tflite` and precached in `public/sw.js`) with GPU→CPU fallback `[LIVE AI]`; production NPU targets `YOLOX-nano` (Apache-2.0, INT8) `[PROPOSED]`.
+- **Three Input Sources:**
+  1. Built-in 60 FPS Indian Arterial Road Simulator `[SIMULATED SCENE]` with 5 instant stress-test scenarios (`Sudden Two-Wheeler Cut-In`, `Stalled Truck Ahead`, `Pedestrian Jaywalk`, `Safe Parallel Pass`, `Defensive Brake`).
+  2. Upload Dashcam Video (`.mp4` / `.webm`) running live `ObjectDetector` + TTC `[LIVE AI]`.
+  3. External USB / Webcam Road Camera `[LIVE AI]`.
+- **IMU Ego-Motion & Lane-Corridor Filter (`src/engine/imuFilter.ts`):** Suppresses false alarms during ego turns (`|yawRate| > 12°/s`) and safe parallel passes (`< 25%` ego-corridor overlap), and rewards defensive braking (`ax < -5 m/s²`, `+0` safety score penalty).
+- **Road-to-Mesh Auto-Publish:** When a stalled obstacle reaches `TTC <= 2.2 s` in the ego corridor, `RoadVisionTab` emits `road:stalled-vehicle` on `eventBus` (`src/state/eventBus.ts`) for Module 3 V2V broadcast.
+
+## Module 3 — V2V/V2I Mesh & Companion / Benchmarks
+- **Multi-Car Corroboration Anti-Spoofing (`src/engine/meshEngine.ts`):** A single-car hazard ping stays `UNVERIFIED (1/2)` and is blocked from fleet-wide broadcast; a 2nd independent anonymized vehicle token within `150 m` and `60 s` promotes it to `VERIFIED (500 m Broadcast)`.
+- **Offline Queue & Reconnect Flush:** When `isOnline` is `false`, V2V hazard pings are queued locally (`QUEUED_OFFLINE`) and automatically flushed on network restoration (`FLUSHED`).
+- **B2G Adaptive City Signal (`[SIMULATED]`):** Automatically switches between `NORMAL_30S` and `ADAPTIVE_50S` green extension when `>= 4` verified vehicles approach within `500 m`.
+- **Companion App & Slide 13 Benchmarks (`src/components/companion/CompanionTab.tsx`):** Reward-only Safety Score (`Standard` / `Silver 5%` / `Gold 12%`), live 500 m V2V hazard banner, BLE/OBD tether badge, hardware latency/RAM/flash benchmarks, and JSON evidence export.
+
+## Module 2.2 + 3.1 — Interactive `[B]` Brake Physics, Speed Bar & Visual V2V Mesh
+- **Interactive `[B]` Brake & Early Warning (`RoadVisionTab.tsx`, `roadRenderer.ts`):**
+  - Added sleek vertical **Side Speed & Deceleration Bar** (no numeric text on the bar) that drains smoothly to `0` on brake and pulses red on collision.
+  - Triggers early hazard prompt (`"⚠ HAZARD CUT-IN — PRESS [B] TO BRAKE NOW!"`) at `18–24 m` (`TTC ~2.2–2.8 s`) with global `[B]` keybinding and clickable `Brake [B]` button.
+  - Smoothly decelerates to `0 km/h` over `~1.2 s` with strictly `0` road/streetlight scroll when stopped (`9.5–12 m` safe gap, `+0` score penalty), or triggers `COLLISION / NEAR-MISS` (`-10` score penalty) if missed (`< 3.5 m`).
+- **Visual 2D Highway & Story Strip (`MeshTab.tsx`):**
+  - Spacious `880×440` (`min-h-[380px]`) 2-lane highway corridor with 2D top-down car silhouettes (`Ego`, `Tour`, `Eeco`, `Baleno`), staggered non-overlapping pill badges, animated V2V signal arcs, 3-step visual story strip (`1. Lead Car Detects` → `2. 2nd Car Confirms / BLOCKED: 1-Car Spoofed Ping` → `3. Your Car Warned 500m Ahead`), and glowing B2G traffic light graphic (`30s NORMAL` / `50s ADAPTIVE GREEN`).

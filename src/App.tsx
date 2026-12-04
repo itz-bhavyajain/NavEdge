@@ -43,9 +43,14 @@ import { DriverDetectionsSimple } from './components/driver/DriverDetectionsSimp
 import { AttentionBar } from './components/driver/AttentionBar';
 import { DriverVehicleBar } from './components/driver/DriverVehicleBar';
 import { PoseTrainingStudio } from './components/admin/PoseTrainingStudio';
-import { RoadVisionShell } from './components/placeholders/RoadVisionShell';
-import { MeshShell } from './components/placeholders/MeshShell';
-import { CompanionShell } from './components/placeholders/CompanionShell';
+import { RoadVisionTab } from './components/road/RoadVisionTab';
+import { MeshTab } from './components/mesh/MeshTab';
+import { CompanionTab } from './components/companion/CompanionTab';
+import {
+  computeAdaptiveSignalMode,
+  flushQueuedPings,
+  queueOrPublishPing,
+} from './engine/meshEngine';
 import type { AlertLevel, AppTab, DriverState } from './types/edge';
 
 function detectRouteMode(): 'driver' | 'admin' {
@@ -122,6 +127,12 @@ const EdgeCockpit: React.FC = () => {
       if (merged.isOnline !== undefined) {
         dispatch({ type: 'SET_ONLINE', payload: merged.isOnline });
       }
+      if (saved.roadConfig) {
+        dispatch({ type: 'UPDATE_ROAD', payload: saved.roadConfig });
+      }
+      if (saved.meshState) {
+        dispatch({ type: 'UPDATE_MESH', payload: saved.meshState });
+      }
       if (saved.poseProfile) {
         setPoseProfile(saved.poseProfile);
       }
@@ -154,6 +165,12 @@ const EdgeCockpit: React.FC = () => {
       if (payload.isOnline !== undefined) {
         dispatch({ type: 'SET_ONLINE', payload: payload.isOnline });
       }
+      if (payload.roadConfig) {
+        dispatch({ type: 'UPDATE_ROAD', payload: payload.roadConfig });
+      }
+      if (payload.meshState) {
+        dispatch({ type: 'UPDATE_MESH', payload: payload.meshState });
+      }
       if (payload.poseProfile) {
         setPoseProfile(payload.poseProfile);
         const applied = applyPersonalPoseProfile(payload.poseProfile);
@@ -174,7 +191,7 @@ const EdgeCockpit: React.FC = () => {
     });
   }, [dispatch, state.settings, state.vehicle]);
 
-  // Publish from /admin whenever settings, vehicle, or online state changes
+  // Publish from /admin whenever settings, vehicle, roadConfig, meshState, or online state changes
   useEffect(() => {
     if (routeMode !== 'admin' || applyingRemoteSyncRef.current) return;
     const ts = publishSharedConfig({
@@ -182,9 +199,109 @@ const EdgeCockpit: React.FC = () => {
       settings: state.settings,
       vehicle: state.vehicle,
       isOnline: state.isOnline,
+      roadConfig: {
+        imuFilterEnabled: state.road.imuFilterEnabled,
+        ttcWarningThresholdSec: state.road.ttcWarningThresholdSec,
+        overspeedLimitKmh: state.road.overspeedLimitKmh,
+        duskSim: state.road.duskSim,
+      },
+      meshState: {
+        hazards: state.mesh.hazards,
+        spoofsBlocked: state.mesh.spoofsBlocked,
+      },
     });
     setSyncedAt(ts);
-  }, [routeMode, state.settings, state.vehicle, state.isOnline]);
+  }, [
+    routeMode,
+    state.settings,
+    state.vehicle,
+    state.isOnline,
+    state.road.imuFilterEnabled,
+    state.road.ttcWarningThresholdSec,
+    state.road.overspeedLimitKmh,
+    state.road.duskSim,
+    state.mesh.hazards,
+    state.mesh.spoofsBlocked,
+  ]);
+
+  // Keep latest state ref for eventBus bridge
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  // Bridge Module 2 (Road Vision) -> Module 3A (V2V/V2I Mesh)
+  useEffect(() => {
+    return eventBus.on('road:stalled-vehicle', (payload) => {
+      const cur = stateRef.current;
+      const result = queueOrPublishPing(
+        cur.isOnline,
+        cur.mesh.hazards,
+        cur.mesh.queuedMessages,
+        {
+          type: 'Stalled Vehicle',
+          distanceM: Math.round(payload.distanceM),
+          token: 'EGO-SWIFT-01',
+          gridCell: payload.gridCell || 'MUM-POWAI-G14',
+          timestamp: payload.timestamp,
+        },
+      );
+      dispatch({
+        type: 'UPDATE_MESH',
+        payload: {
+          hazards: result.hazards,
+          queuedMessages: result.queuedMessages,
+          mqttLog: [result.mqttEntry, ...cur.mesh.mqttLog].slice(0, 40),
+        },
+      });
+      dispatch({
+        type: 'PUSH_EVENT',
+        payload: {
+          timestamp: payload.timestamp,
+          module: 'MESH',
+          severity: cur.isOnline ? 'CHIME' : 'INFO',
+          title: cur.isOnline ? 'V2V Stalled Vehicle Ping' : 'V2V Ping Queued Offline',
+          detail: cur.isOnline
+            ? `Auto-published Stalled Vehicle (${Math.round(payload.distanceM)} m) to V2V Mesh`
+            : `Offline: queued Stalled Vehicle ping (${Math.round(payload.distanceM)} m) for V2V sync`,
+          latencyMs: null,
+          suppressedByFilter: false,
+        },
+      });
+    });
+  }, [dispatch]);
+
+  // Flush queued V2V pings when network is restored (false -> true)
+  const prevOnlineRef = useRef(state.isOnline);
+  useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = state.isOnline;
+    if (!wasOnline && state.isOnline && state.mesh.queuedMessages.length > 0) {
+      const flushed = flushQueuedPings(state.mesh.hazards, state.mesh.queuedMessages);
+      const approachingCount = flushed.hazards.filter(
+        (h) => h.status === 'VERIFIED' && h.distanceM <= 500,
+      ).length;
+      dispatch({
+        type: 'UPDATE_MESH',
+        payload: {
+          hazards: flushed.hazards,
+          queuedMessages: [],
+          mqttLog: [...flushed.mqttEntries, ...state.mesh.mqttLog].slice(0, 40),
+          signalMode: computeAdaptiveSignalMode(approachingCount),
+        },
+      });
+      dispatch({
+        type: 'PUSH_EVENT',
+        payload: {
+          timestamp: Date.now(),
+          module: 'MESH',
+          severity: 'CHIME',
+          title: 'V2V Queue Flushed',
+          detail: `Network restored — ${flushed.flushedCount} queued V2V pings flushed`,
+          latencyMs: null,
+          suppressedByFilter: false,
+        },
+      });
+    }
+  }, [state.isOnline, state.mesh.queuedMessages, state.mesh.hazards, state.mesh.mqttLog, dispatch]);
 
   const handleUpdatePoseProfile = useCallback(
     (next: PersonalPoseProfile) => {
@@ -407,6 +524,7 @@ const EdgeCockpit: React.FC = () => {
 
   useHotkeys({
     enabled: demoStarted,
+    activeTab,
     onTestLadder: handleRunTestLadder,
     onToggleVoice: () =>
       dispatch({
@@ -562,9 +680,9 @@ const EdgeCockpit: React.FC = () => {
           </div>
         )}
 
-        {activeTab === 'road' && <RoadVisionShell />}
-        {activeTab === 'mesh' && <MeshShell />}
-        {activeTab === 'companion' && <CompanionShell />}
+        {activeTab === 'road' && <RoadVisionTab routeMode={routeMode} />}
+        {activeTab === 'mesh' && <MeshTab routeMode={routeMode} />}
+        {activeTab === 'companion' && <CompanionTab />}
       </main>
     </UrgentFrame>
   );

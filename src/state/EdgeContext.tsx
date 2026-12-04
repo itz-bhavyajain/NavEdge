@@ -94,14 +94,38 @@ function createInitialState(): EdgeState {
       gear: 'DRIVE',
     },
     road: {
+      source: 'SIMULATOR',
+      activeScenario: 'NORMAL_TRAFFIC',
       ttcSeconds: null,
-      imu: null,
+      imu: { ax: 0, ay: 0, az: 9.81, yawRate: 0 },
+      imuFilterEnabled: true,
+      ttcWarningThresholdSec: 1.8,
+      overspeedLimitKmh: 80,
+      duskSim: false,
+      suppressedCutIns: 0,
+      defensiveBrakesCount: 0,
+      roadLatencyMs: 0,
+      roadFps: 0,
+      roadDelegate: 'INITIALIZING',
+      activeRoadAlert: null,
       detections: [],
     },
     mesh: {
       hazards: [],
-      vehicles: [],
+      vehicles: [
+        { id: 'v1', model: 'Maruti Swift', distanceM: 95, lane: 1, speedKmh: 48 },
+        { id: 'v2', model: 'Eeco Tour', distanceM: 180, lane: -1, speedKmh: 42 },
+        { id: 'v3', model: 'Baleno', distanceM: -110, lane: 1, speedKmh: 50 },
+        { id: 'v4', model: 'Super Carry', distanceM: 260, lane: 1, speedKmh: 38 },
+        { id: 'v5', model: 'Fronx', distanceM: 320, lane: -1, speedKmh: 46 },
+        { id: 'v6', model: 'Grand Vitara', distanceM: -240, lane: -1, speedKmh: 52 },
+        { id: 'v7', model: 'WagonR', distanceM: 145, lane: 1, speedKmh: 44 },
+      ],
       queuedMessages: [],
+      mqttLog: [],
+      spoofsBlocked: 0,
+      signalMode: 'NORMAL_30S',
+      approachingCount: 3,
     },
     app: {
       tripScore: null,
@@ -227,6 +251,33 @@ function edgeReducer(state: EdgeState, action: EdgeAction): EdgeState {
 
     case 'SET_BENCHMARK_SUMMARY':
       return { ...state, benchmarkSummary: action.payload };
+
+    case 'UPDATE_ROAD':
+      return {
+        ...state,
+        road: {
+          ...state.road,
+          ...action.payload,
+        },
+      };
+
+    case 'INCREMENT_ROAD_SUPPRESSION':
+      return {
+        ...state,
+        road: {
+          ...state.road,
+          suppressedCutIns: state.road.suppressedCutIns + 1,
+        },
+      };
+
+    case 'UPDATE_MESH':
+      return {
+        ...state,
+        mesh: {
+          ...state.mesh,
+          ...action.payload,
+        },
+      };
 
     case 'RESET_SESSION':
       return {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'suzuki-edge-plus-v2';
+const CACHE_NAME = 'suzuki-edge-plus-v3';
 
 const CORE_ASSETS = [
   '/',
@@ -8,6 +8,7 @@ const CORE_ASSETS = [
   '/models/face_landmarker.task',
   '/models/hand_landmarker.task',
   '/models/yamnet.tflite',
+  '/models/efficientdet_lite0.tflite',
   '/wasm/vision_wasm_internal.js',
   '/wasm/vision_wasm_internal.wasm',
   '/wasm/vision_wasm_nosimd_internal.js',

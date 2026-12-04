@@ -3,6 +3,7 @@ import type { AppTab } from '../types/edge';
 
 interface HotkeyHandlers {
   enabled: boolean;
+  activeTab?: AppTab;
   onTestLadder: () => void;
   onToggleVoice: () => void;
   onToggleLandmarks: () => void;
@@ -52,6 +53,9 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
           handlers.onToggleOffline();
           break;
         case 'b':
+          if (handlers.activeTab && handlers.activeTab !== 'dms') {
+            return;
+          }
           e.preventDefault();
           handlers.onToggleBackupMode();
           break;

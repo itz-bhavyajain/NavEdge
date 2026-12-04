@@ -1,0 +1,244 @@
+import React from 'react';
+import {
+  Smartphone,
+  Award,
+  BarChart3,
+  Radio,
+  WifiOff,
+  Bluetooth,
+  ShieldCheck,
+  Download,
+} from 'lucide-react';
+import { useEdge } from '../../state/EdgeContext';
+
+export const CompanionTab: React.FC = () => {
+  const { state } = useEdge();
+  const bench = state.benchmarkSummary;
+  const score = Math.round(state.safetyScore);
+  const verifiedHazards = state.mesh.hazards.filter((h) => h.status === 'VERIFIED');
+  const totalSuppressedAll =
+    state.metrics.suppressedFalseAlarms + state.road.suppressedCutIns + state.mesh.spoofsBlocked;
+
+  const currentTier = score >= 90 ? 'Gold' : score >= 80 ? 'Silver' : 'Standard';
+
+  const exportEvidence = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      project: 'Suzuki Connect Edge+ (Team NavEdge)',
+      privacy: {
+        framesWrittenToDisk: state.metrics.framesSavedToDisk,
+        audioSecondsStored: state.metrics.audioSecondsStored,
+        framesProcessedInRam: state.metrics.framesProcessed,
+      },
+      drowsinessBenchmark: bench,
+      cabinMetrics: {
+        avgLatencyMs: state.metrics.avgLatencyMs,
+        p95LatencyMs: state.metrics.p95LatencyMs,
+        fps: state.metrics.fps,
+        totalAlerts: state.metrics.totalAlerts,
+        suppressedFalseAlarms: state.metrics.suppressedFalseAlarms,
+      },
+      roadMetrics: {
+        roadLatencyMs: state.road.roadLatencyMs,
+        suppressedCutIns: state.road.suppressedCutIns,
+        defensiveBrakesExecuted: state.road.defensiveBrakesCount,
+      },
+      meshMetrics: {
+        verifiedHazards: verifiedHazards.length,
+        spoofsBlocked: state.mesh.spoofsBlocked,
+        queuedOffline: state.mesh.queuedMessages.length,
+      },
+      safetyScore: score,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `suzuki-edge-judge-evidence-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="max-w-[1920px] mx-auto p-4 lg:p-6 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Companion App Phone Mockup */}
+        <div className="lg:col-span-5 flex justify-center">
+          <div className="w-full max-w-sm rounded-[30px] bg-cockpit-card border-2 border-cockpit-border p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between text-xs text-cockpit-muted border-b border-cockpit-border pb-3">
+              <div className="flex items-center gap-2 font-semibold text-cockpit-text">
+                <Smartphone className="w-4 h-4 text-cockpit-cyan" />
+                <span>Suzuki Connect Edge+</span>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-cockpit-amber/15 text-cockpit-amber font-mono text-[10px]">
+                [SIMULATED / PROPOSED]
+              </span>
+            </div>
+
+            {/* Reward-Only Safety Score */}
+            <div className="p-4 rounded-2xl bg-cockpit-bg border border-cockpit-emerald/40 text-center space-y-1.5">
+              <div className="flex items-center justify-center gap-1.5 text-xs text-cockpit-muted">
+                <Award className="w-4 h-4 text-cockpit-emerald" />
+                <span>Reward-Only Safety Score</span>
+              </div>
+              <div className="text-4xl font-mono font-bold text-cockpit-emerald tabular-nums">
+                {score}
+              </div>
+              <div className="inline-block px-2 py-0.5 rounded bg-cockpit-emerald/15 text-cockpit-emerald text-[11px] font-medium">
+                Defensive Braking: 0 Penalty (Reward-Only Policy)
+              </div>
+            </div>
+
+            {/* Live 500 m V2V Hazard Banner */}
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                verifiedHazards.length > 0
+                  ? 'bg-cockpit-coral/20 border-cockpit-coral text-white font-semibold'
+                  : state.isOnline
+                    ? 'bg-cockpit-cyan/10 border-cockpit-cyan/40 text-cockpit-cyan'
+                    : 'bg-cockpit-amber/15 border-cockpit-amber/50 text-cockpit-amber'
+              }`}
+            >
+              {state.isOnline ? <Radio className="w-4 h-4 shrink-0" /> : <WifiOff className="w-4 h-4 shrink-0" />}
+              <span>
+                {verifiedHazards.length > 0
+                  ? `500m Hazard Ahead: ${verifiedHazards[0]!.type} (${verifiedHazards[0]!.distanceM} m)`
+                  : state.isOnline
+                    ? 'Corridor Clear • 500 m V2V Mesh Active'
+                    : 'Offline Safe • Local Edge AI Active'}
+              </span>
+            </div>
+
+            {/* Maruti Suzuki Insurance Bonus Tiers */}
+            <div className="p-3.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-cockpit-text">
+                  Maruti Suzuki Insurance Bonus Tiers
+                </span>
+                <span className="text-cockpit-amber font-mono text-[10px]">[PROPOSED]</span>
+              </div>
+              {[
+                { name: 'Gold', range: '90+', perk: '12% Off Renewal' },
+                { name: 'Silver', range: '80–89', perk: '5% Off Renewal' },
+                { name: 'Standard', range: '< 80', perk: 'Base Policy' },
+              ].map((tier) => {
+                const active = currentTier === tier.name;
+                return (
+                  <div
+                    key={tier.name}
+                    className={`flex justify-between px-2.5 py-1.5 rounded-lg border ${
+                      active
+                        ? 'bg-cockpit-emerald/15 border-cockpit-emerald/50 text-cockpit-emerald font-semibold'
+                        : 'border-transparent text-cockpit-muted'
+                    }`}
+                  >
+                    <span>
+                      {tier.name} ({tier.range})
+                    </span>
+                    <span className="font-mono">{tier.perk}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Tether & Today's Trip Summary */}
+            <div className="p-3 rounded-xl bg-cockpit-bg/70 border border-cockpit-border space-y-1.5 text-xs">
+              <div className="flex items-center gap-1.5 text-cockpit-cyan font-medium">
+                <Bluetooth className="w-3.5 h-3.5" />
+                <span>Tethered to Suzuki Connect TCU — 0 Extra SIMs</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono">
+                <div>
+                  <div className="text-[10px] text-cockpit-muted">Alerts</div>
+                  <div className="font-bold text-cockpit-text">{state.metrics.totalAlerts}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-cockpit-muted">Suppressed</div>
+                  <div className="font-bold text-cockpit-emerald">{totalSuppressedAll}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-cockpit-muted">Offline</div>
+                  <div className="font-bold text-cockpit-cyan">100%</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Phase 2 Test-Evidence & Benchmark Dashboard (Slide 13) */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="cockpit-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-base font-semibold text-cockpit-text">
+                <BarChart3 className="w-5 h-5 text-cockpit-cyan" />
+                <span>Phase 2 Test-Evidence &amp; Benchmark Dashboard</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={exportEvidence}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cockpit-cyan/15 border border-cockpit-cyan/50 text-cockpit-cyan hover:bg-cockpit-cyan/25 text-xs font-semibold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Judge Evidence Summary (JSON)</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 1. Drowsiness Accuracy / F1 */}
+              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
+                <div className="text-xs text-cockpit-muted">Drowsiness Accuracy / F1</div>
+                <div className="text-2xl font-mono font-bold text-cockpit-cyan tabular-nums">
+                  {bench.accuracy !== null ? `${bench.accuracy}% / ${bench.f1Score}%` : '-- / --'}
+                </div>
+                <div className="text-[11px] text-cockpit-muted">
+                  {bench.lastRecordedAt
+                    ? `Measured ${new Date(bench.lastRecordedAt).toLocaleTimeString()}`
+                    : 'Run Session Recorder in /admin • Session alerts: ' + state.metrics.totalAlerts}
+                </div>
+              </div>
+
+              {/* 2. Demo-Device Latency */}
+              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
+                <div className="text-xs text-cockpit-muted">Demo-Device Latency (Avg / P95)</div>
+                <div className="text-2xl font-mono font-bold text-cockpit-emerald tabular-nums">
+                  {state.metrics.avgLatencyMs > 0
+                    ? `${state.metrics.avgLatencyMs} / ${state.metrics.p95LatencyMs} ms`
+                    : `${state.road.roadLatencyMs} ms (Road)`}
+                </div>
+                <div className="text-[11px] text-cockpit-muted">
+                  Target: &lt; 50 ms Production Edge NPU [PROPOSED]
+                </div>
+              </div>
+
+              {/* 3. False Alerts Suppressed */}
+              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
+                <div className="text-xs text-cockpit-muted">False Alerts Suppressed (All Modules)</div>
+                <div className="text-2xl font-mono font-bold text-cockpit-emerald tabular-nums">
+                  {totalSuppressedAll}
+                </div>
+                <div className="text-[11px] text-cockpit-muted">
+                  Cabin: {state.metrics.suppressedFalseAlarms} • Road IMU: {state.road.suppressedCutIns} • Mesh Spoofs: {state.mesh.spoofsBlocked}
+                </div>
+              </div>
+
+              {/* 4. Privacy Verification */}
+              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-emerald/35 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-cockpit-emerald font-medium">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>PrivacyGuard Verification</span>
+                </div>
+                <div className="text-2xl font-mono font-bold text-cockpit-emerald tabular-nums">
+                  {state.metrics.framesSavedToDisk} Frames / {state.metrics.audioSecondsStored} s Audio
+                </div>
+                <div className="text-[11px] text-cockpit-muted">
+                  DPDP-aligned volatile RAM processing • 0 disk writes
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

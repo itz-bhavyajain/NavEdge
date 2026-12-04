@@ -75,3 +75,15 @@ npm run build
 - **Webcam denied or unavailable:** The app automatically switches to **Demo Backup Mode** (`SYNTHETIC DRIVER — DEMO BACKUP`). You can also press `[B]` anytime or click **Retry live camera**.
 - **No voice heard on Tier 2/3:** Ensure your OS volume is up and `Voice: ON` is enabled in the Sensitivity panel (`[V]`). Note that Tier 1 & Tier 3 Web Audio tones still play even when Voice is muted.
 - **Offline reload test:** After loading the app once (so `/sw.js` caches the app shell, WASM, and `face_landmarker.task`), enable Chrome DevTools → Network → **Offline** and reload; the app will boot and run locally.
+
+
+## Modules 2 & 3 — Road Vision, V2V/V2I Mesh & Companion
+- **Tab 2 (`Road Vision`):** Local MediaPipe `efficientdet_lite0.tflite` INT8 `[LIVE AI]` + 60 FPS Indian Road Simulator `[SIMULATED SCENE]`, TTC gauge, IMU Ego-Motion & Corridor Filter (`IMU Filter ON/OFF`), Defensive Braking (`+0` penalty), and Overspeed check.
+- **Tab 3 (`V2V/V2I Mesh`):** 500 m Corridor Radar, 2-car anti-spoofing corroboration (`UNVERIFIED` vs `VERIFIED`), offline MQTT queue & reconnect flush, and B2G adaptive city signal (`NORMAL_30S` / `ADAPTIVE_50S`).
+- **Tab 4 (`Companion`):** Driver companion phone mockup (Reward-Only Safety Score & insurance discount tiers), Slide 13 hardware benchmarks, and JSON evidence export.
+
+### 3-Minute IIT Bombay Grand Finale Demo Script
+1. **0:00–0:45 — Tab 1 (`Cabin DMS`):** Show `/` Driver Cockpit (clean UI, `Park / Reverse / Drive` gears via `P/R/D` or speed via `←/→`), demonstrate live Eye Closure / Yawn / Phone-on-Ear / Downward Look, and highlight `PrivacyGuard: 0 frames saved to disk`.
+2. **0:45–1:45 — Tab 2 (`Road Vision`):** Switch to Tab 2 on `/admin` (or `/`), trigger **Sudden Two-Wheeler Cut-In** (`TTC < 2.0 s` alert), then **Safe Parallel Pass** with `IMU Filter ON` (suppressed) vs `IMU Filter OFF` (generic beep), then **Stalled Truck Ahead** (auto-publishes `road:stalled-vehicle` to Module 3).
+3. **1:45–2:30 — Tab 3 (`V2V/V2I Mesh`):** Show the stalled truck auto-corroborated on the 500 m radar. Click **Inject 1-Car Spoof** → stays `UNVERIFIED (1/2)`, blocked from fleet broadcast. Click **Confirm with 2nd Car** → promotes to `VERIFIED`. Toggle **Offline**, trigger a ping (`QUEUED_OFFLINE`), then restore **Online** to show instant queue flush.
+4. **2:30–3:00 — Tab 4 (`Companion`):** Show the Reward-Only Safety Score (`Gold 12%`), live 500 m V2V hazard banner on the phone mockup, Slide 13 latency/RAM/flash benchmarks, and click **Export JSON** for judge verification.

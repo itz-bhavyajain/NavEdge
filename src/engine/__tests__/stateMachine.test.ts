@@ -400,4 +400,29 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     expect(out.some((o) => o.alertToFire?.category === 'YAWN')).toBe(true);
     expect(out.some((o) => o.alertToFire?.source.includes('Phone use'))).toBe(false);
   });
+
+  it('blocks Hand-Yawn / Fatigue detected when handNearEar is true and mouthOccluded is false', () => {
+    const sm = new DmsStateMachine();
+    const out = Array.from({ length: 42 }, (_, i) =>
+      sm.update({
+        timestampMs: i * 100,
+        faceDetected: true,
+        eyeClosed: false,
+        yawDeg: 0,
+        pitchDeg: 0,
+        perclosPercent: 0,
+        yawnTriggered: false,
+        yawnRejectedAsTalking: false,
+        microsleepHoldSec: 2.2,
+        handNearEar: true,
+        mouthOccluded: false,
+        trainedHandYawnMatch: true,
+        opennessRatio: 0.9,
+        jawOpen: 0.05,
+      }),
+    );
+    expect(out.some((o) => o.mouthOcclusionClass === 'YAWN_PROBABLE')).toBe(false);
+    expect(out.some((o) => o.alertToFire?.category === 'YAWN')).toBe(false);
+    expect(out.some((o) => o.alertToFire?.message === 'Phone call posture')).toBe(true);
+  });
 });

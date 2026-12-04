@@ -120,8 +120,24 @@ describe('PoseProfile centroids & personalized thresholds (Module 1.4)', () => {
     profile.mouth.mouthHandYawn = computeFeatureCentroid(
       makeSamples(10, { earAvg: 0.24, pitch: -4, handDetected: 1, handMouthOverlap: 1 }),
     );
+    // Strictly requires handMouthOverlap >= 0.5 and handEarOverlap < 0.5
     expect(
-      matchesTrainedHandYawn(profile, { earAvg: 0.25, pitch: -3, handDetected: 1, handMouthOverlap: 0 }),
+      matchesTrainedHandYawn(profile, {
+        earAvg: 0.25,
+        pitch: -3,
+        handDetected: 1,
+        handMouthOverlap: 0,
+        handEarOverlap: 1,
+      }),
+    ).toBe(false);
+    expect(
+      matchesTrainedHandYawn(profile, {
+        earAvg: 0.25,
+        pitch: -3,
+        handDetected: 1,
+        handMouthOverlap: 1,
+        handEarOverlap: 0,
+      }),
     ).toBe(true);
   });
 

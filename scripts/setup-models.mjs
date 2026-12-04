@@ -23,6 +23,11 @@ const MODELS = [
     url: 'https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite',
     minBytes: 1_000_000,
   },
+  {
+    name: 'efficientdet_lite0.tflite',
+    url: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
+    minBytes: 1_000_000,
+  },
 ];
 
 fs.mkdirSync(modelsDir, { recursive: true });
