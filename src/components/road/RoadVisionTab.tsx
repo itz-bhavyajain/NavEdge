@@ -81,6 +81,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   const isBrakingRef = useRef<boolean>(false);
   const isAcceleratingRef = useRef<boolean>(false);
   const brakeLoggedEpisodeRef = useRef<boolean>(false);
+  const brakeInitiatedEarlyRef = useRef<boolean>(false);
   const prevBrakePhaseUiRef = useRef<'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION'>('NONE');
   const brakeStateRef = useRef<{
     active: boolean;
@@ -131,6 +132,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     AlertEngine.unlock();
     AlertEngine.clearUrgent();
     dispatch({ type: 'CLEAR_ALERT' });
+    if (actorDistRef.current >= 12) {
+      brakeInitiatedEarlyRef.current = true;
+    }
     isBrakingRef.current = true;
     isAcceleratingRef.current = false;
   };
@@ -194,33 +198,12 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   }, []);
 
   const resumeDrive = () => {
-    AlertEngine.unlock();
-    AlertEngine.clearUrgent();
-    dispatch({ type: 'CLEAR_ALERT' });
-    isBrakingRef.current = false;
-    isAcceleratingRef.current = false;
-    brakeLoggedEpisodeRef.current = false;
-    const targetSpeed = Math.max(45, brakeStateRef.current.resumeSpeedKmh || 48);
-    brakeStateRef.current = {
-      active: false,
-      phase: 'NONE',
-      startSpeedKmh: targetSpeed,
-      resumeSpeedKmh: targetSpeed,
-      startMs: 0,
-      stoppedAtMs: null,
-      stopGapM: null,
-    };
-    simSpeedRef.current = targetSpeed;
-    actorDistRef.current = 28;
-    collisionAppliedRef.current = false;
-    prevBrakePhaseUiRef.current = 'NONE';
-    setBrakingPhaseUi('NONE');
-    setHazardPromptActive(false);
-    dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: Math.round(targetSpeed) } });
-    dispatch({
-      type: 'UPDATE_ROAD',
-      payload: { activeScenario: 'NORMAL_TRAFFIC', activeRoadAlert: null },
-    });
+    const currentScenario = roadRef.current.activeScenario;
+    setScenario(currentScenario);
+    simSpeedRef.current = 48;
+    if (vehicleRef.current.gear !== 'PARK') {
+      dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: 48 } });
+    }
   };
 
   const setScenario = (scenario: RoadScenarioId) => {
@@ -234,13 +217,14 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     isBrakingRef.current = false;
     isAcceleratingRef.current = false;
     brakeLoggedEpisodeRef.current = false;
+    brakeInitiatedEarlyRef.current = false;
     setHazardPromptActive(false);
 
-    if (scenario === 'TWO_WHEELER_CUT_IN') actorDistRef.current = 28;
-    else if (scenario === 'STALLED_VEHICLE') actorDistRef.current = 32;
-    else if (scenario === 'PEDESTRIAN_DUSK') actorDistRef.current = 26;
-    else if (scenario === 'DEFENSIVE_BRAKE') actorDistRef.current = 21;
-    else actorDistRef.current = 28;
+    if (scenario === 'TWO_WHEELER_CUT_IN') actorDistRef.current = 36;
+    else if (scenario === 'STALLED_VEHICLE') actorDistRef.current = 38;
+    else if (scenario === 'PEDESTRIAN_DUSK') actorDistRef.current = 34;
+    else if (scenario === 'DEFENSIVE_BRAKE') actorDistRef.current = 24;
+    else actorDistRef.current = 32;
 
     const updates: Partial<typeof road> = {
       activeScenario: scenario,
@@ -368,8 +352,8 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         simSpeedRef.current = 0;
         imu.ax = 0;
       } else if (isBrakingRef.current) {
-        simSpeedRef.current = Math.max(0, simSpeedRef.current - 16 * dtSec);
-        imu.ax = simSpeedRef.current > 0.1 ? -4.5 : 0;
+        simSpeedRef.current = Math.max(0, simSpeedRef.current - 22 * dtSec);
+        imu.ax = simSpeedRef.current > 0.1 ? -5.8 : 0;
         bState.active = true;
         bState.phase = simSpeedRef.current <= 0.1 ? 'STOPPED' : 'BRAKING';
         bState.stopGapM = Number(actorDistRef.current.toFixed(1));
@@ -425,7 +409,11 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         r.activeScenario === 'PEDESTRIAN_DUSK' ||
         r.activeScenario === 'DEFENSIVE_BRAKE';
 
-      if (isHazardScenario && bState.phase !== 'COLLISION') {
+      // 2.0 s normal cruising lead-in before hazard closes in
+      const hazardActiveAfterLeadIn =
+        r.activeScenario === 'DEFENSIVE_BRAKE' || elapsedSec >= 2.0;
+
+      if (isHazardScenario && hazardActiveAfterLeadIn && bState.phase !== 'COLLISION') {
         const obsSpeedKmh =
           r.activeScenario === 'TWO_WHEELER_CUT_IN'
             ? 18
@@ -436,18 +424,27 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                 : 0;
         // Real relative closing speed directly from (egoSpeedKmh - obstacleSpeedKmh)
         const closingMps = (activeSpeedKmh - obsSpeedKmh) / 3.6;
+        const minSafeStopFloor =
+          brakeInitiatedEarlyRef.current &&
+          (r.activeScenario === 'STALLED_VEHICLE' || r.activeScenario === 'TWO_WHEELER_CUT_IN')
+            ? 9.0
+            : 2.6;
         if (closingMps > 0) {
-          actorDistRef.current = Math.max(2.6, actorDistRef.current - closingMps * dtSec);
+          actorDistRef.current = Math.max(
+            minSafeStopFloor,
+            actorDistRef.current - closingMps * dtSec,
+          );
         } else if (closingMps < 0) {
-          actorDistRef.current = Math.min(35, actorDistRef.current - closingMps * dtSec);
+          actorDistRef.current = Math.min(38, actorDistRef.current - closingMps * dtSec);
         }
       }
 
       const showHazardPrompt =
         bState.phase !== 'COLLISION' &&
         isHazardScenario &&
+        hazardActiveAfterLeadIn &&
         activeSpeedKmh > 12 &&
-        actorDistRef.current <= 24 &&
+        actorDistRef.current <= 28 &&
         actorDistRef.current >= 3.5;
 
       const hazardPromptText = showHazardPrompt
@@ -521,7 +518,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
             // Build 2.5D scenario actors
             const actors: RoadSimActor[] = [];
             if (r.activeScenario === 'TWO_WHEELER_CUT_IN') {
-              const cutProgress = Math.min(1, elapsedSec / 1.8);
+              const cutProgress = Math.min(1, Math.max(0, elapsedSec - 2.0) / 1.8);
               actors.push({
                 id: 'sim-scooter-cutin',
                 label: 'Two-Wheeler',
@@ -542,16 +539,20 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                 hazardFlash: true,
               });
             } else if (r.activeScenario === 'PEDESTRIAN_DUSK') {
-              const walk = Math.min(1, elapsedSec / 2.2);
-              actors.push({
-                id: 'sim-ped-cross',
-                label: 'Pedestrian',
-                kind: 'PEDESTRIAN',
-                laneOffset: -0.9 + walk * 0.95,
-                distanceM: actorDistRef.current,
-                speedKmh: 4,
-                walkPhase: bState.phase === 'COLLISION' ? 0 : nowMs * 0.012,
-              });
+              // Pedestrian walks all the way across to the opposite curb (+1.25) and clears the lane
+              const walk = Math.min(1, Math.max(0, elapsedSec - 2.0) / 3.8);
+              const pedLane = -0.95 + walk * 2.2;
+              if (pedLane <= 1.2) {
+                actors.push({
+                  id: 'sim-ped-cross',
+                  label: 'Pedestrian',
+                  kind: 'PEDESTRIAN',
+                  laneOffset: pedLane,
+                  distanceM: actorDistRef.current,
+                  speedKmh: 4,
+                  walkPhase: bState.phase === 'COLLISION' ? 0 : nowMs * 0.012,
+                });
+              }
             } else if (r.activeScenario === 'SAFE_PARALLEL_PASS') {
               actors.push(
                 {
@@ -943,6 +944,11 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   Dusk 18:00–21:00 Sim
                 </span>
               )}
+              {road.activeScenario === 'SAFE_PARALLEL_PASS' && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-cockpit-emerald/20 border border-cockpit-emerald text-cockpit-emerald">
+                  CRUISING NORMALLY — Do not brake • Adjacent traffic suppressed by IMU Filter
+                </span>
+              )}
             </div>
 
             {/* Driver View Compact Scenario Selector */}
@@ -1020,7 +1026,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   }}
                   className="px-3.5 py-1.5 rounded-xl bg-cockpit-emerald/90 text-black font-bold text-xs shadow-lg hover:bg-emerald-400"
                 >
-                  Resume Cruise (48 km/h)
+                  Resume Drive / Retry Scenario
                 </button>
               )}
             </div>
@@ -1312,7 +1318,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                       onClick={resumeDrive}
                       className="mt-1 px-3 py-1.5 rounded-lg border border-cockpit-emerald bg-cockpit-emerald/20 text-cockpit-emerald font-semibold hover:bg-cockpit-emerald/30 transition-colors"
                     >
-                      Resume Drive ({brakeStateRef.current.resumeSpeedKmh || 45} km/h)
+                      Resume Drive / Retry Scenario
                     </button>
                   )}
                 </div>
