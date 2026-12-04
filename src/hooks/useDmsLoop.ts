@@ -36,6 +36,11 @@ import { AlertEngine } from '../audio/AlertEngine';
 import { speechEngine, type VoicePlaybackStatus } from '../audio/speech';
 import { drawDmsOverlay } from '../components/dms/OverlayCanvas';
 import type { DriverState } from '../types/edge';
+import {
+  matchesTrainedHandYawn,
+  type PersonalPoseProfile,
+  type PoseFeatureVector,
+} from '../vision/poseProfile';
 
 export interface PerformanceProfile {
   faceMs: number;
@@ -60,6 +65,7 @@ export interface LiveTelemetrySnapshot {
   eyeBlinkRight: number;
   blinkBlendshape: number;
   glareDetected: boolean;
+  sunglassesDetected: boolean;
   landmarksUnreliable: boolean;
   mar: number;
   jawOpen: number;
@@ -70,7 +76,9 @@ export interface LiveTelemetrySnapshot {
   eyeClosureSec: number;
   eyesCoveredSec: number;
   distractionSec: number;
+  downwardLookSec: number;
   phoneCallSec: number;
+  phoneUseSec: number;
   blinksPerMin: number;
   totalBlinks: number;
   eyeRubsCount: number;
@@ -162,6 +170,7 @@ const INITIAL_TELEMETRY: LiveTelemetrySnapshot = {
   eyeBlinkRight: 0,
   blinkBlendshape: 0,
   glareDetected: false,
+  sunglassesDetected: false,
   landmarksUnreliable: false,
   mar: 0,
   jawOpen: 0,
@@ -172,7 +181,9 @@ const INITIAL_TELEMETRY: LiveTelemetrySnapshot = {
   eyeClosureSec: 0,
   eyesCoveredSec: 0,
   distractionSec: 0,
+  downwardLookSec: 0,
   phoneCallSec: 0,
+  phoneUseSec: 0,
   blinksPerMin: 0,
   totalBlinks: 0,
   eyeRubsCount: 0,
@@ -211,6 +222,7 @@ interface UseDmsLoopParams {
   backupSignalRef: React.RefObject<BackupSignalInput>;
   coughActiveNow: boolean;
   audioLatencyMs: number;
+  poseProfile?: PersonalPoseProfile;
   onBenchmarkSample?: (sample: {
     timestampMs: number;
     ear: number;
@@ -237,6 +249,7 @@ export function useDmsLoop({
   backupSignalRef,
   coughActiveNow,
   audioLatencyMs,
+  poseProfile,
   onBenchmarkSample,
 }: UseDmsLoopParams) {
   const { state, dispatch } = useEdge();
@@ -244,6 +257,8 @@ export function useDmsLoop({
   settingsRef.current = state.settings;
   const vehicleRef = useRef(state.vehicle);
   vehicleRef.current = state.vehicle;
+  const poseProfileRef = useRef(poseProfile);
+  poseProfileRef.current = poseProfile;
   const coughActiveRef = useRef(coughActiveNow);
   coughActiveRef.current = coughActiveNow;
   const audioLatencyRef = useRef(audioLatencyMs);
@@ -251,6 +266,24 @@ export function useDmsLoop({
 
   const [hud, setHud] = useState<LiveTelemetrySnapshot>(INITIAL_TELEMETRY);
   const sparklineRef = useRef<SparklineSample[]>([]);
+  const latestFeatureRef = useRef<{ faceDetected: boolean; vector: PoseFeatureVector }>({
+    faceDetected: false,
+    vector: {
+      earL: 0,
+      earR: 0,
+      earAvg: 0,
+      blinkL: 0,
+      blinkR: 0,
+      mar: 0,
+      jawOpen: 0,
+      yaw: 0,
+      pitch: 0,
+      handDetected: 0,
+      handMouthOverlap: 0,
+      handEarOverlap: 0,
+      handEyeOverlap: 0,
+    },
+  });
 
   const [eyeWizardStep, setEyeWizardStep] = useState<EyeWizardStep>('idle');
   const [eyeCalWarning, setEyeCalWarning] = useState<string | null>(null);
@@ -295,6 +328,7 @@ export function useDmsLoop({
   const lastHandLatencyMsRef = useRef(0);
   const lastGlareMsRef = useRef(0);
   const lastGlareDetectedRef = useRef(false);
+  const lastSunglassesDetectedRef = useRef(false);
   const lastReactSyncMsRef = useRef(0);
   const lastFaceBoxRef = useRef<{ box: Box; seenMs: number } | null>(null);
   const lowFpsLoggedRef = useRef(false);
@@ -359,8 +393,10 @@ export function useDmsLoop({
       let opennessRatio = 1;
       let eyeBlinkLeft = 0;
       let eyeBlinkRight = 0;
+      let eyeLookDownAvg = 0;
       let blinkBlendshape = 0;
       let glareDetected = lastGlareDetectedRef.current;
+      let sunglassesDetected = lastSunglassesDetectedRef.current;
       let landmarksUnreliable = false;
       let eyeClosed = false;
       let mar = 0;
@@ -484,7 +520,11 @@ export function useDmsLoop({
           rawHandScore = scores.length > 0 ? Math.max(...scores) : 0;
         }
 
-        const held = handHoldRef.current.update(rawHands, nowMs, rawHandScore);
+        const holdMs =
+          realFps > 0 && realFps < 20
+            ? HAND_THRESHOLDS.temporalHoldLowFpsMs
+            : HAND_THRESHOLDS.temporalHoldMs;
+        const held = handHoldRef.current.update(rawHands, nowMs, rawHandScore, holdMs);
         handsForOverlay = held.hands;
         handScore = held.score;
         handMoving = handMotionRef.current.update(held.hands, nowMs);
@@ -524,6 +564,7 @@ export function useDmsLoop({
 
           eyeBlinkLeft = getBlend('eyeBlinkLeft');
           eyeBlinkRight = getBlend('eyeBlinkRight');
+          eyeLookDownAvg = (getBlend('eyeLookDownLeft') + getBlend('eyeLookDownRight')) / 2;
           const rawJawOpen = getBlend('jawOpen');
 
           rawLeftEar = computeSingleEyeEar(faceLandmarks, LEFT_EYE_EAR_INDICES, aspectRatio);
@@ -535,11 +576,14 @@ export function useDmsLoop({
             : rawAvgEar;
           smoothedEar = earAsymRef.current.update(earForSmooth, 0.75, 0.4);
 
-          if (settings.spectaclesCompensation && framesProcessed % 10 === 0) {
+          if (framesProcessed % 10 === 0) {
             const gt0 = performance.now();
-            lastGlareDetectedRef.current = sampleVideoEyeGlare(video, faceLandmarks).glareDetected;
+            const eyeSample = sampleVideoEyeGlare(video, faceLandmarks);
             lastGlareMsRef.current = performance.now() - gt0;
+            lastGlareDetectedRef.current = settings.spectaclesCompensation && eyeSample.glareDetected;
+            lastSunglassesDetectedRef.current = eyeSample.darkEyesDetected;
             glareDetected = lastGlareDetectedRef.current;
+            sunglassesDetected = lastSunglassesDetectedRef.current;
           }
 
           const fusion = evaluateEyeClosureFusion({
@@ -755,6 +799,23 @@ export function useDmsLoop({
 
       const relPose = applyNeutralPose(rawPose, neutralPoseRef.current);
 
+      // Update latest numerical feature vector in RAM for Pose Training Studio (zero allocations)
+      const fv = latestFeatureRef.current.vector;
+      latestFeatureRef.current.faceDetected = faceDetected;
+      fv.earL = rawLeftEar;
+      fv.earR = rawRightEar;
+      fv.earAvg = (rawLeftEar + rawRightEar) / 2;
+      fv.blinkL = eyeBlinkLeft;
+      fv.blinkR = eyeBlinkRight;
+      fv.mar = mar;
+      fv.jawOpen = jawOpen;
+      fv.yaw = relPose.yaw;
+      fv.pitch = relPose.pitch;
+      fv.handDetected = handDetected ? 1 : 0;
+      fv.handMouthOverlap = mouthOccluded ? 1 : 0;
+      fv.handEarOverlap = handNearEar ? 1 : 0;
+      fv.handEyeOverlap = handNearEye ? 1 : 0;
+
       const perclosPercent = faceDetected
         ? perclosRef.current.push(nowMs, eyeClosed)
         : perclosRef.current.compute(nowMs);
@@ -769,6 +830,10 @@ export function useDmsLoop({
         coughActiveRef.current || (isBackup && backupSignalRef.current?.coughActive),
       );
 
+      const trainedHandYawnMatch = poseProfileRef.current
+        ? matchesTrainedHandYawn(poseProfileRef.current, latestFeatureRef.current.vector)
+        : false;
+
       const smOut = smRef.current.update({
         timestampMs: nowMs,
         faceDetected,
@@ -776,6 +841,7 @@ export function useDmsLoop({
         opennessRatio,
         yawDeg: relPose.yaw,
         pitchDeg: relPose.pitch,
+        eyeLookDownAvg,
         perclosPercent,
         jawOpen,
         mar,
@@ -786,8 +852,10 @@ export function useDmsLoop({
         distractionSensitivity: settings.distractionSensitivity,
         speedKmh: vehicle.speedKmh,
         parkingMode: vehicle.parkingMode,
+        gear: vehicle.gear,
         eyesOccluded,
         mouthOccluded,
+        trainedHandYawnMatch,
         handNearFace,
         handNearEar,
         handNearEye,
@@ -963,6 +1031,7 @@ export function useDmsLoop({
           eyeBlinkRight,
           blinkBlendshape,
           glareDetected,
+          sunglassesDetected,
           landmarksUnreliable,
           mar,
           jawOpen,
@@ -973,7 +1042,9 @@ export function useDmsLoop({
           eyeClosureSec: smOut.eyeClosureDurationSec,
           eyesCoveredSec: smOut.eyesCoveredDurationSec,
           distractionSec: smOut.distractionDurationSec,
+          downwardLookSec: smOut.downwardLookDurationSec,
           phoneCallSec: smOut.phoneCallDurationSec,
+          phoneUseSec: smOut.phoneUseDurationSec,
           blinksPerMin: blinkStats.blinksPerMin,
           totalBlinks: blinkStats.totalBlinks,
           eyeRubsCount: smOut.eyeRubsCount,
@@ -1062,6 +1133,7 @@ export function useDmsLoop({
   return {
     hud,
     sparklineRef,
+    latestFeatureRef,
     eyeWizardStep,
     eyeCalWarning,
     mouthWizardStep,

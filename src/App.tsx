@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { EdgeProvider, useEdge } from './state/EdgeContext';
 import { eventBus } from './state/eventBus';
+import {
+  loadPoseProfile,
+  loadSharedConfig,
+  mergeSharedConfig,
+  publishSharedConfig,
+  subscribeSharedConfig,
+} from './state/syncChannel';
+import { applyPersonalPoseProfile, type PersonalPoseProfile } from './vision/poseProfile';
 import { PrivacyGuard } from './privacy/PrivacyGuard';
 import { AlertEngine } from './audio/AlertEngine';
 import { useCamera } from './hooks/useCamera';
@@ -28,18 +36,40 @@ import {
   type BenchmarkSample,
   type GroundTruthClass,
 } from './components/dms/BenchmarkRecorder';
+import { DriverCameraStage } from './components/driver/DriverCameraStage';
+import { DriverAlertBanner } from './components/driver/DriverAlertBanner';
+import { DriverStageSimpleCard } from './components/driver/DriverStageSimpleCard';
+import { DriverDetectionsSimple } from './components/driver/DriverDetectionsSimple';
+import { AttentionBar } from './components/driver/AttentionBar';
+import { DriverVehicleBar } from './components/driver/DriverVehicleBar';
+import { PoseTrainingStudio } from './components/admin/PoseTrainingStudio';
 import { RoadVisionShell } from './components/placeholders/RoadVisionShell';
 import { MeshShell } from './components/placeholders/MeshShell';
 import { CompanionShell } from './components/placeholders/CompanionShell';
 import type { AlertLevel, AppTab, DriverState } from './types/edge';
 
+function detectRouteMode(): 'driver' | 'admin' {
+  if (typeof window === 'undefined') return 'driver';
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  if (path === '/admin' || path.startsWith('/admin/') || hash.startsWith('#/admin')) {
+    return 'admin';
+  }
+  return 'driver';
+}
+
 const EdgeCockpit: React.FC = () => {
   const { state, dispatch } = useEdge();
+  const [routeMode, setRouteMode] = useState<'driver' | 'admin'>(detectRouteMode);
   const [activeTab, setActiveTab] = useState<AppTab>('dms');
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [demoStarted, setDemoStarted] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [testLadderTier, setTestLadderTier] = useState<AlertLevel | null>(null);
+  const [syncedAt, setSyncedAt] = useState<number | null>(null);
+  const [poseProfile, setPoseProfile] = useState<PersonalPoseProfile>(loadPoseProfile);
+
+  const applyingRemoteSyncRef = useRef(false);
 
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const backupSignalRef = useRef<BackupSignalInput>({
@@ -54,7 +84,6 @@ const EdgeCockpit: React.FC = () => {
     rollDeg: 0,
   });
 
-  // Benchmark recorder refs
   const benchSamplesRef = useRef<BenchmarkSample[]>([]);
   const benchRecordingRef = useRef(false);
   const benchGtRef = useRef<GroundTruthClass>('NORMAL');
@@ -69,8 +98,111 @@ const EdgeCockpit: React.FC = () => {
   } = useFaceLandmarker();
   const { handLandmarkerRef, initHandLandmarker } = useHandLandmarker();
   const { coughStatus, simulateCough } = useAudioCough();
-
   const { scenario: backupScenario, triggerScenario } = useBackupScenario();
+
+  // Route listener (/ vs /admin or #/admin)
+  useEffect(() => {
+    const onNav = () => setRouteMode(detectRouteMode());
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    return () => {
+      window.removeEventListener('popstate', onNav);
+      window.removeEventListener('hashchange', onNav);
+    };
+  }, []);
+
+  // Apply initial shared config on mount
+  useEffect(() => {
+    const saved = loadSharedConfig();
+    if (saved) {
+      applyingRemoteSyncRef.current = true;
+      const merged = mergeSharedConfig(state.settings, state.vehicle, saved);
+      dispatch({ type: 'UPDATE_SETTINGS', payload: merged.settings });
+      dispatch({ type: 'UPDATE_VEHICLE', payload: merged.vehicle });
+      if (merged.isOnline !== undefined) {
+        dispatch({ type: 'SET_ONLINE', payload: merged.isOnline });
+      }
+      if (saved.poseProfile) {
+        setPoseProfile(saved.poseProfile);
+      }
+      window.setTimeout(() => {
+        applyingRemoteSyncRef.current = false;
+      }, 50);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Live cross-tab sync (/admin <-> /)
+  useEffect(() => {
+    return subscribeSharedConfig((payload) => {
+      applyingRemoteSyncRef.current = true;
+      const merged = mergeSharedConfig(state.settings, state.vehicle, payload);
+      dispatch({ type: 'UPDATE_SETTINGS', payload: merged.settings });
+      dispatch({ type: 'UPDATE_VEHICLE', payload: merged.vehicle });
+      if (payload.isOnline !== undefined) {
+        dispatch({ type: 'SET_ONLINE', payload: payload.isOnline });
+      }
+      if (payload.poseProfile) {
+        setPoseProfile(payload.poseProfile);
+        const applied = applyPersonalPoseProfile(payload.poseProfile);
+        dispatch({
+          type: 'UPDATE_SETTINGS',
+          payload: {
+            leftEarBaseline: applied.leftEarBaseline,
+            rightEarBaseline: applied.rightEarBaseline,
+            opennessRatioThreshold: applied.opennessRatioThreshold,
+            marThreshold: applied.marThreshold,
+            spectaclesCompensation: payload.poseProfile.activeGlassesMode === 'withGlasses',
+          },
+        });
+      }
+      window.setTimeout(() => {
+        applyingRemoteSyncRef.current = false;
+      }, 50);
+    });
+  }, [dispatch, state.settings, state.vehicle]);
+
+  // Publish from /admin whenever settings, vehicle, or online state changes
+  useEffect(() => {
+    if (routeMode !== 'admin' || applyingRemoteSyncRef.current) return;
+    const ts = publishSharedConfig({
+      source: 'admin',
+      settings: state.settings,
+      vehicle: state.vehicle,
+      isOnline: state.isOnline,
+    });
+    setSyncedAt(ts);
+  }, [routeMode, state.settings, state.vehicle, state.isOnline]);
+
+  const handleUpdatePoseProfile = useCallback(
+    (next: PersonalPoseProfile) => {
+      setPoseProfile(next);
+      const applied = applyPersonalPoseProfile(next);
+      dispatch({
+        type: 'UPDATE_SETTINGS',
+        payload: {
+          leftEarBaseline: applied.leftEarBaseline,
+          rightEarBaseline: applied.rightEarBaseline,
+          opennessRatioThreshold: applied.opennessRatioThreshold,
+          marThreshold: applied.marThreshold,
+          spectaclesCompensation: next.activeGlassesMode === 'withGlasses',
+        },
+      });
+      const ts = publishSharedConfig({
+        source: 'admin',
+        poseProfile: next,
+        settings: {
+          leftEarBaseline: applied.leftEarBaseline,
+          rightEarBaseline: applied.rightEarBaseline,
+          opennessRatioThreshold: applied.opennessRatioThreshold,
+          marThreshold: applied.marThreshold,
+          spectaclesCompensation: next.activeGlassesMode === 'withGlasses',
+        },
+      });
+      setSyncedAt(ts);
+    },
+    [dispatch],
+  );
 
   // Sync PrivacyGuard blocked-save counter into EdgeContext
   useEffect(() => {
@@ -103,6 +235,7 @@ const EdgeCockpit: React.FC = () => {
   const {
     hud,
     sparklineRef,
+    latestFeatureRef,
     eyeWizardStep,
     eyeCalWarning,
     mouthWizardStep,
@@ -119,6 +252,7 @@ const EdgeCockpit: React.FC = () => {
     backupSignalRef,
     coughActiveNow: coughStatus.coughActiveNow,
     audioLatencyMs: coughStatus.audioLatencyMs,
+    poseProfile,
     onBenchmarkSample: handleBenchmarkSample,
   });
 
@@ -177,9 +311,13 @@ const EdgeCockpit: React.FC = () => {
 
   const handleStartDemo = useCallback(() => {
     AlertEngine.unlock();
+    // On Main Driver View (/), enable Cabin Audio Awareness (Cough Detection) ON by default
+    if (routeMode === 'driver') {
+      dispatch({ type: 'UPDATE_SETTINGS', payload: { audioCoughEnabled: true } });
+    }
     setDemoStarted(true);
     void startLivePipeline();
-  }, [startLivePipeline]);
+  }, [dispatch, routeMode, startLivePipeline]);
 
   const handleRunTestLadder = useCallback(() => {
     AlertEngine.runTestLadder(
@@ -270,23 +408,48 @@ const EdgeCockpit: React.FC = () => {
       }),
     onToggleOffline: handleToggleOffline,
     onToggleBackupMode: handleToggleBackup,
-    onToggleDiagnostics: () =>
+    onToggleDiagnostics: () => {
+      if (routeMode === 'admin') {
+        dispatch({
+          type: 'UPDATE_SETTINGS',
+          payload: { diagnosticsOpen: !state.settings.diagnosticsOpen },
+        });
+      }
+    },
+    onToggleReverse: () =>
       dispatch({
-        type: 'UPDATE_SETTINGS',
-        payload: { diagnosticsOpen: !state.settings.diagnosticsOpen },
+        type: 'UPDATE_VEHICLE',
+        payload: { gear: state.vehicle.gear === 'REVERSE' ? 'DRIVE' : 'REVERSE' },
       }),
+    onTogglePark: () =>
+      dispatch({
+        type: 'UPDATE_VEHICLE',
+        payload: { gear: state.vehicle.gear === 'PARK' ? 'DRIVE' : 'PARK' },
+      }),
+    onSpeedDelta: (delta) => {
+      if (state.vehicle.gear === 'PARK') return; // Realistic: speed locked at 0 in Park gear
+      dispatch({
+        type: 'UPDATE_VEHICLE',
+        payload: {
+          speedKmh: Math.max(0, Math.min(120, state.vehicle.speedKmh + delta)),
+        },
+      });
+    },
     onSwitchTab: setActiveTab,
     onToggleFullscreen: handleToggleFullscreen,
   });
 
-  // Sync backupSignalRef.active when user toggles backupMode pill
   useEffect(() => {
     backupSignalRef.current.active = state.settings.backupMode;
   }, [state.settings.backupMode]);
 
   return (
     <UrgentFrame>
-      <Header onOpenPrivacy={() => setPrivacyOpen(true)} />
+      <Header
+        onOpenPrivacy={() => setPrivacyOpen(true)}
+        routeMode={routeMode}
+        syncedAt={syncedAt}
+      />
       <TabBar activeTab={activeTab} onSelectTab={setActiveTab} />
       <PrivacyModal open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
 
@@ -295,9 +458,31 @@ const EdgeCockpit: React.FC = () => {
           <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
             {!demoStarted ? (
               <StartGate onStart={handleStartDemo} />
-            ) : (
+            ) : routeMode === 'driver' ? (
+              /* === MAIN DRIVER VIEW (/) — Clean Automotive OEM Cockpit === */
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Left Column (65% -> 8/12) */}
+                <div className="lg:col-span-8 space-y-4">
+                  <DriverCameraStage
+                    videoRef={videoRef}
+                    overlayCanvasRef={overlayCanvasRef}
+                    hud={hud}
+                    modelStage={modelStage}
+                    modelProgress={modelProgress}
+                    backupSignalRef={backupSignalRef}
+                  />
+                  <DriverAlertBanner />
+                </div>
+
+                <div className="lg:col-span-4 space-y-4">
+                  <DriverStageSimpleCard />
+                  <DriverDetectionsSimple hud={hud} coughStatus={coughStatus} />
+                  <AttentionBar hud={hud} />
+                  <DriverVehicleBar />
+                </div>
+              </div>
+            ) : (
+              /* === ADMIN / TESTING LAB VIEW (/admin) — Full Engineering Console === */
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-8 space-y-4">
                   <CameraStage
                     videoRef={videoRef}
@@ -316,7 +501,6 @@ const EdgeCockpit: React.FC = () => {
                   <Sparklines samplesRef={sparklineRef} />
                 </div>
 
-                {/* Right Column (35% -> 4/12) */}
                 <div className="lg:col-span-4 space-y-4">
                   <DriverStateCard hud={hud} />
 
@@ -331,6 +515,12 @@ const EdgeCockpit: React.FC = () => {
                     scenario={backupScenario}
                     onTriggerScenario={triggerScenario}
                     onSimulateCough={simulateCough}
+                  />
+
+                  <PoseTrainingStudio
+                    profile={poseProfile}
+                    latestFeatureRef={latestFeatureRef}
+                    onUpdateProfile={handleUpdatePoseProfile}
                   />
 
                   <CalibrationPanel

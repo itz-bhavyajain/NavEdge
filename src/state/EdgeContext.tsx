@@ -91,6 +91,7 @@ function createInitialState(): EdgeState {
     vehicle: {
       speedKmh: 45,
       parkingMode: false,
+      gear: 'DRIVE',
     },
     road: {
       ttcSeconds: null,
@@ -197,14 +198,21 @@ function edgeReducer(state: EdgeState, action: EdgeAction): EdgeState {
         },
       };
 
-    case 'UPDATE_VEHICLE':
+    case 'UPDATE_VEHICLE': {
+      const next = { ...state.vehicle, ...action.payload };
+      if (next.gear === 'PARK') {
+        next.speedKmh = 0;
+        next.parkingMode = false;
+      } else if (next.gear === 'REVERSE') {
+        next.parkingMode = true;
+      } else {
+        next.parkingMode = false;
+      }
       return {
         ...state,
-        vehicle: {
-          ...state.vehicle,
-          ...action.payload,
-        },
+        vehicle: next,
       };
+    }
 
     case 'SET_DRIVER_STATE':
       return { ...state, driverState: action.payload };

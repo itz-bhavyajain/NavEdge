@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck, ExternalLink, CheckCircle2 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import { StatusPills } from './StatusPills';
 import type { DriverState } from '../../types/edge';
 
 interface HeaderProps {
   onOpenPrivacy: () => void;
+  routeMode: 'driver' | 'admin';
+  syncedAt: number | null;
 }
 
 function formatDuration(ms: number): string {
@@ -46,7 +48,7 @@ const STATE_STYLES: Record<
   },
 };
 
-export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy }) => {
+export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, syncedAt }) => {
   const { state } = useEdge();
   const [now, setNow] = useState(() => Date.now());
 
@@ -82,10 +84,39 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy }) => {
             </p>
           </div>
 
-          <StatusPills onOpenPrivacy={onOpenPrivacy} />
+          {routeMode === 'admin' && <StatusPills onOpenPrivacy={onOpenPrivacy} />}
         </div>
 
-        <div className="flex items-center gap-3 self-start xl:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto">
+          {routeMode === 'admin' && syncedAt !== null && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cockpit-emerald/15 border border-cockpit-emerald/40 text-cockpit-emerald text-xs font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Synced with Admin</span>
+            </span>
+          )}
+
+          {routeMode === 'driver' ? (
+            <a
+              href="/admin"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cockpit-card border border-cockpit-border hover:border-cockpit-cyan/50 text-xs text-cockpit-muted hover:text-cockpit-cyan transition-colors"
+            >
+              <span>Admin Lab</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          ) : (
+            <a
+              href="/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cockpit-cyan/15 border border-cockpit-cyan/50 text-xs font-semibold text-cockpit-cyan hover:bg-cockpit-cyan/25 transition-colors"
+            >
+              <span>Open Main Driver View (/)</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+
           <div className="px-3 py-1.5 rounded-xl bg-cockpit-card border border-cockpit-border text-xs">
             <span className="text-cockpit-muted mr-1.5">CLOCK</span>
             <span className="font-mono font-semibold tabular-nums text-cockpit-text">

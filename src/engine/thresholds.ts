@@ -6,13 +6,13 @@ import type { DistractionSensitivity } from '../types/edge';
  */
 
 export const DEFAULT_EAR_THRESHOLD = 0.21;
-export const DEFAULT_OPENNESS_RATIO_THRESHOLD = 0.60;
+export const DEFAULT_OPENNESS_RATIO_THRESHOLD = 0.68;
 export const DEFAULT_EAR_BASELINE = 0.30;
 export const DEFAULT_MICROSLEEP_HOLD_SEC = 2.2;
 export const EYE_REOPEN_HYSTERESIS_OFFSET = 0.08;
 export const EYE_CLOSED_DEBOUNCE_MS = 65;
 export const FRAME_GAP_SAFETY_MS = 400; // Only discard gaps > 400 ms; 150-400 ms continues previous state
-export const BLINK_BLENDSHAPE_AGREEMENT = 0.45;
+export const BLINK_BLENDSHAPE_AGREEMENT = 0.35;
 
 export const EYE_CLOSURE_BASE_TIERS_SEC = {
   tier1Chime: 0.8,
@@ -22,20 +22,26 @@ export const EYE_CLOSURE_BASE_TIERS_SEC = {
 
 export const DISTRACTION_LIMITS_DEG = {
   sideAbsYaw: 25,
-  downPitch: 18,
+  downPitch: 11,
+  eyeLookDownTrigger: 0.42,
+  eyeLookDownPitchFloor: 5,
+  faceLostDownPitch: 10,
+  faceLostEyeLookDown: 0.38,
+  phoneInHandPitchFloor: 7,
+  phoneInHandEyeLookDown: 0.35,
   extremeLostYaw: 45,
 } as const;
 
 export const SIDE_DISTRACTION_TIERS_SEC = {
-  tier1Chime: 4.0,
-  tier2Voice: 6.0,
-  tier3Urgent: 9.0,
+  tier1Chime: 10.0,
+  tier2Voice: 13.0,
+  tier3Urgent: 16.0,
 } as const;
 
 export const DOWN_DISTRACTION_TIERS_SEC = {
-  tier1Chime: 2.0,
-  tier2Voice: 3.5,
-  tier3Urgent: 6.0,
+  tier1Chime: 4.0,
+  tier2Voice: 6.0,
+  tier3Urgent: 8.0,
 } as const;
 
 export const DISTRACTION_SENSITIVITY_SCALE: Record<DistractionSensitivity, number> = {
@@ -45,9 +51,9 @@ export const DISTRACTION_SENSITIVITY_SCALE: Record<DistractionSensitivity, numbe
 } as const;
 
 export const VEHICLE_CONTEXT_THRESHOLDS = {
-  lowSpeedKmh: 8,
+  lowSpeedKmh: 25,
   highwaySpeedKmh: 80,
-  lowSpeedScale: 2.5,
+  lowSpeedScale: 1.25,
   highwaySideScale: 0.8,
 } as const;
 
@@ -75,19 +81,27 @@ export const YAWN_THRESHOLDS = {
 export const HAND_THRESHOLDS = {
   mouthBoxPaddingRatio: 0.4,
   eyeBoxPaddingRatio: 0.4,
-  earBoxPaddingRatio: 0.5,
+  earBoxPaddingRatio: 0.65,
   boxOverlapMinRatio: 0.25,
-  temporalHoldMs: 300,
+  temporalHoldMs: 450,
+  temporalHoldLowFpsMs: 750,
   occlusionDebounceMs: 80,
   distractionDebounceMs: 65,
   probableYawnPrecursorConfirmSec: 0.4,
-  probableYawnClueConfirmSec: 0.8,
-  probableYawnJawPrecursor: 0.25,
+  probableYawnClueConfirmSec: 0.7,
+  probableYawnJawPrecursor: 0.2,
+  probableYawnMarPrecursor: 0.35,
   preOcclusionLookbackMs: 1000,
   noFaceGraceSec: 1.5,
   lastFaceBoxMaxAgeMs: 1500,
-  phoneCallHoldSec: 1.0,
-  phoneCallVoiceSec: 2.5,
+  phoneCallHoldSec: 3.5,
+  phoneCallVoiceSec: 5.5,
+  phoneCallUrgentSec: 8.0,
+  phoneUseChimeSec: 3.0,
+  phoneUseVoiceSec: 5.0,
+  phoneUseUrgentSec: 7.5,
+  leakyDecayRate: 0.6,
+  leakyHardResetSec: 1.0,
   adjustingGlassesMinHandScore: 0.6,
   adjustingGlassesMaxSec: 2.0,
   adjustingGlassesCooldownMs: 5000,

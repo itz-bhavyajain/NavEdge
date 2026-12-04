@@ -109,9 +109,12 @@ export interface AppSlice {
   tripScore: number | null;
 }
 
+export type VehicleGear = 'DRIVE' | 'REVERSE' | 'PARK';
+
 export interface VehicleSlice {
   speedKmh: number;
-  parkingMode: boolean;
+  parkingMode: boolean; // true when reversing
+  gear: VehicleGear;
 }
 
 export interface EdgeState {

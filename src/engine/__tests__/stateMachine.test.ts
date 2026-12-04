@@ -12,6 +12,7 @@ function stepFrames(
     opennessRatio: number;
     yawDeg: number;
     pitchDeg: number;
+    eyeLookDownAvg: number;
     perclosPercent: number;
     jawOpen: number;
     yawnDetecting: boolean;
@@ -26,6 +27,7 @@ function stepFrames(
     handNearEye: boolean;
     handScore: number;
     handMoving: boolean;
+    handInLowerFrame: boolean;
     coughActive: boolean;
   }> = {},
 ) {
@@ -39,6 +41,7 @@ function stepFrames(
         opennessRatio: overrides.opennessRatio,
         yawDeg: overrides.yawDeg ?? 0,
         pitchDeg: overrides.pitchDeg ?? 0,
+        eyeLookDownAvg: overrides.eyeLookDownAvg ?? 0,
         perclosPercent: overrides.perclosPercent ?? 0,
         jawOpen: overrides.jawOpen ?? 0,
         yawnDetecting: overrides.yawnDetecting ?? false,
@@ -55,6 +58,7 @@ function stepFrames(
         handNearEye: overrides.handNearEye ?? false,
         handScore: overrides.handScore ?? 0.9,
         handMoving: overrides.handMoving ?? true,
+        handInLowerFrame: overrides.handInLowerFrame ?? false,
         coughActive: overrides.coughActive ?? false,
       }),
     );
@@ -134,30 +138,54 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     expect(disc.trace.lastFrameGapMs).toBe(600);
   });
 
-  it('lenient side/back look: 2s look -> no alert (suppressed); 4.2s -> CHIME; 6.2s -> VOICE', () => {
+  it('lenient side/back look: 8s look -> no alert (suppressed); 10.2s -> CHIME; 13.2s -> VOICE', () => {
     const sm = new DmsStateMachine();
     stepFrames(sm, 0, 300, 100);
-    const brief = stepFrames(sm, 400, 2400, 100, { yawDeg: 60 });
+    const brief = stepFrames(sm, 400, 8400, 100, { yawDeg: 60 });
     expect(brief.some((o) => o.alertToFire !== null)).toBe(false);
-    const release = stepFrames(sm, 2500, 2700, 100, { yawDeg: 0 });
+    const release = stepFrames(sm, 8500, 8700, 100, { yawDeg: 0 });
     expect(release.some((o) => o.suppressions.some((s) => s.cause === 'shoulderCheck'))).toBe(true);
 
     const sm2 = new DmsStateMachine();
     stepFrames(sm2, 0, 300, 100);
-    const longLook = stepFrames(sm2, 400, 6800, 100, { yawDeg: 60 });
+    const longLook = stepFrames(sm2, 400, 13800, 100, { yawDeg: 60 });
     const levels = longLook.filter((o) => o.alertToFire !== null).map((o) => o.alertToFire!.level);
     expect(levels).toEqual(['CHIME', 'VOICE']);
   });
 
-  it('down-look at 25° fires CHIME >= 2.0s; parking mode relaxes 5s side look to 0 alerts', () => {
+  it('reversing mode ignores side looks; < 25 km/h chimes once for side look without VOICE/URGENT', () => {
+    // Reversing (parkingMode: true) -> 0 alerts even for 15s side look
+    const smRev = new DmsStateMachine();
+    stepFrames(smRev, 0, 200, 100, { parkingMode: true, speedKmh: 5 });
+    const revOut = stepFrames(smRev, 300, 15500, 100, {
+      yawDeg: 60,
+      parkingMode: true,
+      speedKmh: 5,
+    });
+    expect(revOut.some((o) => o.alertToFire !== null)).toBe(false);
+
+    // Under 25 km/h (speedKmh: 20) -> only CHIME once, never VOICE or URGENT
+    const smSlow = new DmsStateMachine();
+    stepFrames(smSlow, 0, 200, 100, { speedKmh: 20 });
+    const slowOut = stepFrames(smSlow, 300, 21000, 100, {
+      yawDeg: 60,
+      speedKmh: 20,
+    });
+    const slowLevels = slowOut.filter((o) => o.alertToFire !== null).map((o) => o.alertToFire!.level);
+    expect(slowLevels).toEqual(['CHIME']);
+  });
+
+  it('down-look at 25° fires CHIME >= 4.0s; parking mode relaxes 10s side look to 0 alerts', () => {
     const smDown = new DmsStateMachine();
     stepFrames(smDown, 0, 200, 100);
-    const downOut = stepFrames(smDown, 300, 2600, 100, { pitchDeg: 25 });
-    expect(downOut.some((o) => o.alertToFire?.level === 'CHIME')).toBe(true);
+    const briefDown = stepFrames(smDown, 300, 3500, 100, { pitchDeg: 25 });
+    expect(briefDown.some((o) => o.alertToFire !== null)).toBe(false);
+    const fullDown = stepFrames(smDown, 3600, 4600, 100, { pitchDeg: 25 });
+    expect(fullDown.some((o) => o.alertToFire?.level === 'CHIME')).toBe(true);
 
     const smPark = new DmsStateMachine();
     stepFrames(smPark, 0, 200, 100, { parkingMode: true, speedKmh: 0 });
-    const parkOut = stepFrames(smPark, 300, 5300, 100, {
+    const parkOut = stepFrames(smPark, 300, 10300, 100, {
       yawDeg: 60,
       parkingMode: true,
       speedKmh: 0,
@@ -169,7 +197,7 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     const timeToChime = (sens: 'Relaxed' | 'Balanced' | 'Strict', speedKmh = 45) => {
       const sm = new DmsStateMachine();
       stepFrames(sm, 0, 200, 100, { distractionSensitivity: sens, speedKmh });
-      const out = stepFrames(sm, 300, 7000, 100, {
+      const out = stepFrames(sm, 300, 17000, 100, {
         yawDeg: 35,
         distractionSensitivity: sens,
         speedKmh,
@@ -185,17 +213,66 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     expect(hwyIdx).toBeLessThan(balIdx);
   });
 
-  it('face lost while turned caps at Tier 2 unless |yaw| > 45° for >= 9s', () => {
+  it('face lost while turned caps at Tier 2 unless |yaw| > 45° for >= 16s', () => {
     const sm30 = new DmsStateMachine();
     stepFrames(sm30, 0, 300, 100, { faceDetected: true, yawDeg: 30 });
-    const lost30 = stepFrames(sm30, 400, 9600, 100, { faceDetected: false });
+    const lost30 = stepFrames(sm30, 400, 16800, 100, { faceDetected: false });
     expect(lost30.some((o) => o.alertToFire?.level === 'VOICE')).toBe(true);
     expect(lost30.some((o) => o.alertToFire?.level === 'URGENT')).toBe(false);
 
     const sm55 = new DmsStateMachine();
     stepFrames(sm55, 0, 300, 100, { faceDetected: true, yawDeg: 55 });
-    const lost55 = stepFrames(sm55, 400, 9600, 100, { faceDetected: false });
+    const lost55 = stepFrames(sm55, 400, 16800, 100, { faceDetected: false });
     expect(lost55.some((o) => o.alertToFire?.level === 'URGENT')).toBe(true);
+  });
+
+  it('phone on ear (>= 8.0s) with 400ms dropouts escalates to URGENT, while < 3.5s ear scratch does not alert', () => {
+    // Brief 2.5s ear/face scratch -> 0 alerts
+    const smScratch = new DmsStateMachine();
+    const scratchOut = stepFrames(smScratch, 0, 2500, 100, { handNearEar: true });
+    expect(scratchOut.some((o) => o.alertToFire !== null)).toBe(false);
+
+    // Sustained phone on ear with brief 400ms dropouts -> 3.5s CHIME / 5.5s VOICE / 8.0s URGENT
+    const smEar = new DmsStateMachine();
+    const earLevels: string[] = [];
+    for (let t = 0; t <= 9500; t += 100) {
+      const drop = (t >= 1500 && t < 1900) || (t >= 5800 && t < 6200);
+      const out = smEar.update({
+        timestampMs: t,
+        faceDetected: true,
+        eyeClosed: false,
+        yawDeg: 0,
+        pitchDeg: 0,
+        perclosPercent: 0,
+        yawnTriggered: false,
+        yawnRejectedAsTalking: false,
+        microsleepHoldSec: 2.2,
+        handNearEar: !drop,
+      });
+      if (out.alertToFire) earLevels.push(out.alertToFire.level);
+    }
+    expect(earLevels).toEqual(['CHIME', 'VOICE', 'URGENT']);
+
+    // Phone-in-hand in chest zone + slight downward gaze (7° + eyeLookDown 0.38) -> URGENT at 7.5s
+    const smUse = new DmsStateMachine();
+    const useOut = stepFrames(smUse, 0, 8000, 100, {
+      pitchDeg: 7,
+      eyeLookDownAvg: 0.38,
+      handInLowerFrame: true,
+    });
+    const useLevels = useOut.filter((o) => o.alertToFire !== null).map((o) => o.alertToFire!.level);
+    expect(useLevels).toEqual(['CHIME', 'VOICE', 'URGENT']);
+  });
+
+  it('11° pitch-down + face lost while looking far down reaches 4s CHIME / 6s VOICE / 8s URGENT without NO_FACE', () => {
+    const sm = new DmsStateMachine();
+    const first = stepFrames(sm, 0, 2000, 100, { faceDetected: true, pitchDeg: 11 });
+    // Face drops at 2.1s while tilted down -> must continue timer without flipping to NO_FACE
+    const lost = stepFrames(sm, 2100, 8500, 100, { faceDetected: false });
+    const all = [...first, ...lost];
+    expect(all.some((o) => o.driverState === 'NO_FACE')).toBe(false);
+    const levels = all.filter((o) => o.alertToFire !== null).map((o) => o.alertToFire!.level);
+    expect(levels).toEqual(['CHIME', 'VOICE', 'URGENT']);
   });
 
   it('adjusting glasses: not triggered without confirmed hand; triggers once for 1.2s touch; never hides continuing closure', () => {
@@ -254,5 +331,73 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
       opennessRatio: 1.0,
     });
     expect(occNone.some((o) => o.alertToFire !== null)).toBe(false);
+  });
+
+  it('fires yawn VOICE alert even 3s after a distraction VOICE alert, and blocks Phone Use during hand-over-mouth', () => {
+    const sm = new DmsStateMachine();
+    stepFrames(sm, 0, 6200, 100, { pitchDeg: 22 });
+    stepFrames(sm, 6300, 9400, 100, { pitchDeg: 0 });
+    const yawnOut = sm.update({
+      timestampMs: 9500,
+      faceDetected: true,
+      eyeClosed: false,
+      yawDeg: 0,
+      pitchDeg: 0,
+      perclosPercent: 0,
+      yawnTriggered: true,
+      yawnRejectedAsTalking: false,
+      microsleepHoldSec: 2.2,
+    });
+    expect(yawnOut.alertToFire?.category).toBe('YAWN');
+    expect(yawnOut.alertToFire?.level).toBe('VOICE');
+
+    const sm2 = new DmsStateMachine();
+    stepFrames(sm2, 0, 200, 100, { jawOpen: 0.35 });
+    const occ = stepFrames(sm2, 300, 5000, 100, {
+      mouthOccluded: true,
+      handInLowerFrame: true,
+      pitchDeg: 8,
+    });
+    expect(occ.some((o) => o.alertToFire?.source.includes('Phone use'))).toBe(false);
+  });
+
+  it('Park Gear (PARK) turns off all safety/distraction alerts, and trainedHandYawnMatch confirms yawn in 0.4s', () => {
+    const smPark = new DmsStateMachine();
+    const parkOut = Array.from({ length: 80 }, (_, i) =>
+      smPark.update({
+        timestampMs: i * 100,
+        faceDetected: true,
+        eyeClosed: true,
+        yawDeg: 45,
+        pitchDeg: 25,
+        perclosPercent: 50,
+        yawnTriggered: true,
+        yawnRejectedAsTalking: false,
+        microsleepHoldSec: 2.2,
+        gear: 'PARK',
+        handNearEar: true,
+      }),
+    );
+    expect(parkOut.some((o) => o.alertToFire !== null)).toBe(false);
+
+    // Trained hand-yawn match confirms YAWN_PROBABLE in 0.4s without triggering Phone Use
+    const smTrained = new DmsStateMachine();
+    const out = Array.from({ length: 10 }, (_, i) =>
+      smTrained.update({
+        timestampMs: i * 100,
+        faceDetected: true,
+        eyeClosed: false,
+        yawDeg: 0,
+        pitchDeg: 8,
+        perclosPercent: 0,
+        yawnTriggered: false,
+        yawnRejectedAsTalking: false,
+        microsleepHoldSec: 2.2,
+        trainedHandYawnMatch: true,
+        handInLowerFrame: true,
+      }),
+    );
+    expect(out.some((o) => o.alertToFire?.category === 'YAWN')).toBe(true);
+    expect(out.some((o) => o.alertToFire?.source.includes('Phone use'))).toBe(false);
   });
 });

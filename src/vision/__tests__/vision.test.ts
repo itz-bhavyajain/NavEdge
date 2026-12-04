@@ -142,12 +142,15 @@ describe('EAR math & fusion modes', () => {
   });
 });
 
-describe('Glare detection', () => {
-  it('flags glare when > 18% of eye-patch pixels are saturated', () => {
+describe('Glare & tinted sunglasses detection', () => {
+  it('flags glare when > 18% saturated, and darkEyesDetected when mean luminance < 52', () => {
     const bright = new Uint8ClampedArray(16 * 4).fill(250);
     expect(analyzeEyeGlare(bright).glareDetected).toBe(true);
-    const dark = new Uint8ClampedArray(16 * 4).fill(60);
-    expect(analyzeEyeGlare(dark).glareDetected).toBe(false);
+    expect(analyzeEyeGlare(bright).darkEyesDetected).toBe(false);
+
+    const tinted = new Uint8ClampedArray(16 * 4).fill(25);
+    expect(analyzeEyeGlare(tinted).glareDetected).toBe(false);
+    expect(analyzeEyeGlare(tinted).darkEyesDetected).toBe(true);
   });
 });
 
@@ -230,14 +233,18 @@ describe('Yawn vs Talking discrimination (0.8s confirm, 1.5s talking window)', (
 });
 
 describe('Hand temporal hold & phone-ear fallback (Module 1.2)', () => {
-  it('holds last hand landmarks for 300ms on missed frames', () => {
+  it('holds last hand landmarks for 450ms (750ms low-FPS) on missed frames', () => {
     const hold = new HandTemporalHold();
     const hand = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
     expect(hold.update([hand], 1000).hands.length).toBe(1);
-    // Missed frame within 300ms -> held
-    expect(hold.update([], 1250).hands.length).toBe(1);
-    // Missed frame after 300ms -> cleared
-    expect(hold.update([], 1350).hands.length).toBe(0);
+    // Missed frame within 450ms -> held
+    expect(hold.update([], 1400).hands.length).toBe(1);
+    // Missed frame after 450ms -> cleared
+    expect(hold.update([], 1500).hands.length).toBe(0);
+    // Low-FPS 750ms hold
+    expect(hold.update([hand], 2000, 1, 750).hands.length).toBe(1);
+    expect(hold.update([], 2700, 1, 750).hands.length).toBe(1);
+    expect(hold.update([], 2800, 1, 750).hands.length).toBe(0);
   });
 
   it('detects hand near ear when face is lost using frame side / last face box', () => {

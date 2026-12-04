@@ -1,4 +1,4 @@
-import type { AlertLevel, DistractionSensitivity, DriverState } from '../types/edge';
+import type { AlertLevel, DistractionSensitivity, DriverState, VehicleGear } from '../types/edge';
 import {
   COOLDOWN_MS,
   DISTRACTION_LIMITS_DEG,
@@ -23,6 +23,7 @@ export interface DmsFrameInput {
   opennessRatio?: number;
   yawDeg: number;
   pitchDeg: number;
+  eyeLookDownAvg?: number;
   perclosPercent: number;
   jawOpen?: number;
   mar?: number;
@@ -33,8 +34,10 @@ export interface DmsFrameInput {
   distractionSensitivity?: DistractionSensitivity;
   speedKmh?: number;
   parkingMode?: boolean;
+  gear?: VehicleGear;
   eyesOccluded?: boolean;
   mouthOccluded?: boolean;
+  trainedHandYawnMatch?: boolean;
   handNearFace?: boolean;
   handNearEar?: boolean;
   handNearEye?: boolean;
@@ -90,7 +93,9 @@ export interface DmsStateOutput {
   eyeClosureDurationSec: number;
   eyesCoveredDurationSec: number;
   distractionDurationSec: number;
+  downwardLookDurationSec: number;
   phoneCallDurationSec: number;
+  phoneUseDurationSec: number;
   noFaceDurationSec: number;
   recentYawnsCount: number;
   eyeRubsCount: number;
@@ -127,8 +132,35 @@ interface PreOcclusionSample {
   pitchDeg: number;
 }
 
+class LeakyBucketTimer {
+  elapsedSec = 0;
+  private dropSec = 0;
+
+  update(active: boolean, dtSec: number): { elapsedSec: number; justHardReset: boolean; prevElapsedSec: number } {
+    const prev = this.elapsedSec;
+    if (active) {
+      this.dropSec = 0;
+      this.elapsedSec += dtSec;
+      return { elapsedSec: this.elapsedSec, justHardReset: false, prevElapsedSec: prev };
+    }
+    this.dropSec += dtSec;
+    if (this.dropSec <= HAND_THRESHOLDS.leakyHardResetSec) {
+      this.elapsedSec = Math.max(0, this.elapsedSec - dtSec * HAND_THRESHOLDS.leakyDecayRate);
+      return { elapsedSec: this.elapsedSec, justHardReset: false, prevElapsedSec: prev };
+    }
+    const wasActive = prev > 0;
+    this.elapsedSec = 0;
+    return { elapsedSec: 0, justHardReset: wasActive, prevElapsedSec: prev };
+  }
+
+  reset(): void {
+    this.elapsedSec = 0;
+    this.dropSec = 0;
+  }
+}
+
 /**
- * Deterministic, pure, time-based state machine for Cabin DMS (Module 1.3).
+ * Deterministic, pure, time-based state machine for Cabin DMS (Module 1.5).
  */
 export class DmsStateMachine {
   private currentState: DriverState = 'NO_FACE';
@@ -140,12 +172,14 @@ export class DmsStateMachine {
   private noFaceStartMs: number | null = null;
   private noFaceChimeFired = false;
 
-  // Last known pose for face-lost-while-turned distraction continuation
+  // Last known pose for face-lost-while-turned / looking-down distraction continuation
   private lastKnownYaw = 0;
   private prevLastKnownYaw = 0;
   private lastKnownPitch = 0;
+  private lastKnownEyeLookDown = 0;
   private faceLostDistractionStartMs: number | null = null;
   private lookingAwayLogged = false;
+  private lookingDownFaceLostLogged = false;
 
   // Eye closure tracking
   private prevEyeClosed = false;
@@ -157,25 +191,28 @@ export class DmsStateMachine {
   private eyesCoveredStartMs: number | null = null;
   private eyeRubTimestamps: number[] = [];
 
-  // Time-based distraction entry/exit debounces (65 ms)
+  // Time-based distraction entry/exit debounces (65 ms) + leaky-bucket timers
   private yawOutCandidateStartMs: number | null = null;
   private yawOutActiveStartMs: number | null = null;
-  private pitchDownCandidateStartMs: number | null = null;
-  private pitchDownActiveStartMs: number | null = null;
+  private downLookLeaky = new LeakyBucketTimer();
+  private downLookMaxElapsed = 0;
 
   // Yawn & Mouth occlusion
   private yawnTimestamps: number[] = [];
   private preOcclusionBuffer: PreOcclusionSample[] = [];
   private mouthOccludedStartMs: number | null = null;
+  private mouthOccludedGraceUntilMs = -Infinity;
   private probableYawnFired = false;
   private currentYawnOpenSec = 0;
+  private lastYawnAlertMs = -Infinity;
 
-  // Hand phone & glasses adjustment
-  private handNearEarStartMs: number | null = null;
+  // Hand phone & glasses adjustment (leaky-bucket timers stop flicker resets)
+  private phoneCallLeaky = new LeakyBucketTimer();
+  private phoneCallMaxElapsed = 0;
   private confirmedGlassesHandStartMs: number | null = null;
   private lastAdjustingGlassesSuppressedMs = -Infinity;
   private lastAdjustingGlassesDebug = 'None';
-  private phoneUseStartMs: number | null = null;
+  private phoneUseLeaky = new LeakyBucketTimer();
 
   private lastAlertTime: Record<AlertLevel, number> = {
     CHIME: -Infinity,
@@ -183,6 +220,7 @@ export class DmsStateMachine {
     URGENT: -Infinity,
   };
   private activeTier: AlertLevel | null = null;
+  private lowSpeedSideChimedForEpisode = false;
   private normalSinceMs: number | null = null;
   private recentDecisions: string[] = [];
   private lastFrameGapMs: number | null = null;
@@ -201,21 +239,67 @@ export class DmsStateMachine {
     this.lastTimestampMs = timestampMs;
 
     const gapDiscarded = dtMs > FRAME_GAP_SAFETY_MS;
+    const effectiveDtSec = gapDiscarded ? 0.033 : dtMs / 1000;
     if (gapDiscarded) {
       this.lastFrameGapMs = Math.round(dtMs);
       const shift = dtMs - 33;
       if (this.eyeClosedStartMs !== null) this.eyeClosedStartMs += shift;
       if (this.eyesCoveredStartMs !== null) this.eyesCoveredStartMs += shift;
       if (this.yawOutActiveStartMs !== null) this.yawOutActiveStartMs += shift;
-      if (this.pitchDownActiveStartMs !== null) this.pitchDownActiveStartMs += shift;
       if (this.faceLostDistractionStartMs !== null) this.faceLostDistractionStartMs += shift;
-      if (this.handNearEarStartMs !== null) this.handNearEarStartMs += shift;
-      if (this.phoneUseStartMs !== null) this.phoneUseStartMs += shift;
       if (this.mouthOccludedStartMs !== null) this.mouthOccludedStartMs += shift;
     }
 
     const suppressions: DmsSuppressionDecision[] = [];
     const infoEvents: DmsInfoEvent[] = [];
+
+    // 0. Park Gear (gear === 'PARK'): all safety/distraction alerts turned off (standby)
+    if (input.gear === 'PARK') {
+      this.downLookLeaky.reset();
+      this.phoneCallLeaky.reset();
+      this.phoneUseLeaky.reset();
+      this.eyeClosedStartMs = null;
+      this.eyesCoveredStartMs = null;
+      this.yawOutCandidateStartMs = null;
+      this.yawOutActiveStartMs = null;
+      this.faceLostDistractionStartMs = null;
+      this.mouthOccludedStartMs = null;
+      this.probableYawnFired = false;
+      const shouldClear = this.activeTier !== null;
+      this.activeTier = null;
+      this.currentState = faceDetected ? 'ALERT' : 'NO_FACE';
+
+      return {
+        driverState: this.currentState,
+        eyeClosureDurationSec: 0,
+        eyesCoveredDurationSec: 0,
+        distractionDurationSec: 0,
+        downwardLookDurationSec: 0,
+        phoneCallDurationSec: 0,
+        phoneUseDurationSec: 0,
+        noFaceDurationSec: 0,
+        recentYawnsCount: this.yawnTimestamps.length,
+        eyeRubsCount: this.eyeRubTimestamps.length,
+        lookingAwayFaceLost: false,
+        lowSpeedRelaxed: true,
+        mouthOcclusionClass: 'NONE',
+        eyeClosureFrozenByYawn: false,
+        alertToFire: null,
+        infoEvents: [],
+        shouldClearAlert: shouldClear,
+        suppressions: [],
+        trace: {
+          detectors: [],
+          recentDecisions: [...this.recentDecisions],
+          faceFound: faceDetected,
+          timeSinceLastFaceSec: 0,
+          lastKnownYawDeg: this.lastKnownYaw,
+          lastKnownPitchDeg: this.lastKnownPitch,
+          lastFrameGapMs: this.lastFrameGapMs,
+          lastAdjustingGlassesDebug: 'Park Gear: Standby',
+        },
+      };
+    }
 
     // Prune yawns (> 10 min) and eye rubs (> 5 min)
     const yawnCutoff = timestampMs - YAWN_THRESHOLDS.fatiguedCountWindowMs;
@@ -267,8 +351,10 @@ export class DmsStateMachine {
       this.prevLastKnownYaw = this.lastKnownYaw;
       this.lastKnownYaw = input.yawDeg;
       this.lastKnownPitch = input.pitchDeg;
+      this.lastKnownEyeLookDown = input.eyeLookDownAvg ?? 0;
       this.faceLostDistractionStartMs = null;
       this.lookingAwayLogged = false;
+      this.lookingDownFaceLostLogged = false;
       this.noFaceStartMs = null;
       this.noFaceChimeFired = false;
     }
@@ -299,24 +385,24 @@ export class DmsStateMachine {
       }
     }
 
-    // 2. Phone-call posture timer
-    let phoneCallDurationSec = 0;
+    // 2. Phone-call posture timer (leaky-bucket prevents flicker resets)
+    const phoneCallRes = this.phoneCallLeaky.update(Boolean(input.handNearEar), effectiveDtSec);
+    const phoneCallDurationSec = phoneCallRes.elapsedSec;
     if (input.handNearEar) {
-      if (this.handNearEarStartMs === null) {
-        this.handNearEarStartMs = timestampMs;
-      }
-      phoneCallDurationSec = Math.max(0, (timestampMs - this.handNearEarStartMs) / 1000);
-    } else if (this.handNearEarStartMs !== null) {
-      const dur = Math.max(0, (timestampMs - this.handNearEarStartMs) / 1000);
-      this.handNearEarStartMs = null;
-      if (dur < HAND_THRESHOLDS.briefHandNearFaceMaxSec) {
+      this.phoneCallMaxElapsed = Math.max(this.phoneCallMaxElapsed, phoneCallDurationSec);
+    } else if (phoneCallRes.justHardReset) {
+      if (
+        this.phoneCallMaxElapsed > 0.2 &&
+        this.phoneCallMaxElapsed < HAND_THRESHOLDS.briefHandNearFaceMaxSec
+      ) {
         suppressions.push({
           cause: 'adjustingGlasses',
           title: 'Brief ear/hair touch filtered',
-          detail: `Hand near ear/cheek ${dur.toFixed(2)} s (< 1.0 s)`,
+          detail: `Hand near ear/cheek ${this.phoneCallMaxElapsed.toFixed(2)} s (< 1.0 s)`,
         });
         this.pushTraceDecision('BLOCKED: suppressed (brief ear touch < 1.0s)', timestampMs);
       }
+      this.phoneCallMaxElapsed = 0;
     }
 
     // 3. Confirmed-hand "Adjusting glasses" suppression (handScore >= 0.6, overlapping eye, moving, 5s cooldown)
@@ -396,10 +482,11 @@ export class DmsStateMachine {
     }
 
     // 6. Lenient Time-Based Distraction Policy (SIDE/BACK vs DOWN LOOK)
+    const isReversing = Boolean(input.parkingMode);
     const distTimings = getScaledDistractionTimings(
       input.distractionSensitivity ?? 'Balanced',
       input.speedKmh ?? 45,
-      input.parkingMode ?? false,
+      isReversing,
     );
     const lowSpeedRelaxed = distTimings.isLowSpeed;
 
@@ -408,7 +495,7 @@ export class DmsStateMachine {
     let downDurationSec = 0;
 
     if (faceDetected) {
-      const yawOut = Math.abs(input.yawDeg) > DISTRACTION_LIMITS_DEG.sideAbsYaw;
+      const yawOut = !isReversing && Math.abs(input.yawDeg) > DISTRACTION_LIMITS_DEG.sideAbsYaw;
       if (yawOut) {
         if (this.yawOutCandidateStartMs === null) {
           this.yawOutCandidateStartMs = timestampMs;
@@ -418,6 +505,7 @@ export class DmsStateMachine {
           timestampMs - this.yawOutCandidateStartMs >= HAND_THRESHOLDS.distractionDebounceMs
         ) {
           this.yawOutActiveStartMs = this.yawOutCandidateStartMs;
+          this.lowSpeedSideChimedForEpisode = false;
         }
       } else {
         if (this.yawOutActiveStartMs !== null) {
@@ -436,63 +524,66 @@ export class DmsStateMachine {
         }
         this.yawOutCandidateStartMs = null;
         this.yawOutActiveStartMs = null;
+        this.lowSpeedSideChimedForEpisode = false;
       }
 
-      const pitchDown = input.pitchDeg > DISTRACTION_LIMITS_DEG.downPitch;
-      if (pitchDown) {
-        if (this.pitchDownCandidateStartMs === null) {
-          this.pitchDownCandidateStartMs = timestampMs;
+      const eyeLookDown = input.eyeLookDownAvg ?? 0;
+      const isLookingDown =
+        input.pitchDeg >= DISTRACTION_LIMITS_DEG.downPitch ||
+        (eyeLookDown >= DISTRACTION_LIMITS_DEG.eyeLookDownTrigger &&
+          input.pitchDeg >= DISTRACTION_LIMITS_DEG.eyeLookDownPitchFloor);
+
+      const downRes = this.downLookLeaky.update(isLookingDown, effectiveDtSec);
+      downDurationSec = downRes.elapsedSec;
+      if (isLookingDown) {
+        this.downLookMaxElapsed = Math.max(this.downLookMaxElapsed, downDurationSec);
+      } else if (downRes.justHardReset) {
+        if (this.downLookMaxElapsed > 0.2 && this.downLookMaxElapsed < distTimings.down.tier1Chime) {
+          suppressions.push({
+            cause: 'briefLookDown',
+            title: 'Brief cluster glance filtered',
+            detail: `Down look ${this.downLookMaxElapsed.toFixed(2)} s (< ${distTimings.down.tier1Chime} s)`,
+          });
+          this.pushTraceDecision(
+            `BLOCKED: suppressed (brief down look ${this.downLookMaxElapsed.toFixed(1)}s)`,
+            timestampMs,
+          );
         }
-        if (
-          this.pitchDownActiveStartMs === null &&
-          timestampMs - this.pitchDownCandidateStartMs >= HAND_THRESHOLDS.distractionDebounceMs
-        ) {
-          this.pitchDownActiveStartMs = this.pitchDownCandidateStartMs;
-        }
-      } else {
-        if (this.pitchDownActiveStartMs !== null) {
-          const pitchSec = Math.max(0, (timestampMs - this.pitchDownActiveStartMs) / 1000);
-          if (pitchSec < distTimings.down.tier1Chime) {
-            suppressions.push({
-              cause: 'briefLookDown',
-              title: 'Brief cluster glance filtered',
-              detail: `Down look ${pitchSec.toFixed(2)} s (< ${distTimings.down.tier1Chime} s)`,
-            });
-            this.pushTraceDecision(
-              `BLOCKED: suppressed (brief down look ${pitchSec.toFixed(1)}s)`,
-              timestampMs,
-            );
-          }
-        }
-        this.pitchDownCandidateStartMs = null;
-        this.pitchDownActiveStartMs = null;
+        this.downLookMaxElapsed = 0;
       }
 
       sideDurationSec =
         this.yawOutActiveStartMs !== null
           ? Math.max(0, (timestampMs - this.yawOutActiveStartMs) / 1000)
           : 0;
-      downDurationSec =
-        this.pitchDownActiveStartMs !== null
-          ? Math.max(0, (timestampMs - this.pitchDownActiveStartMs) / 1000)
-          : 0;
     } else {
       const wasTurned = Math.abs(this.lastKnownYaw) > DISTRACTION_LIMITS_DEG.sideAbsYaw;
-      const wasPitchDown = this.lastKnownPitch > DISTRACTION_LIMITS_DEG.downPitch;
+      const wasLookingDown =
+        this.lastKnownPitch >= DISTRACTION_LIMITS_DEG.faceLostDownPitch ||
+        this.lastKnownEyeLookDown >= DISTRACTION_LIMITS_DEG.faceLostEyeLookDown;
       const wasTurningExtreme =
         Math.abs(this.lastKnownYaw) > 18 &&
         Math.abs(this.lastKnownYaw) > Math.abs(this.prevLastKnownYaw);
 
-      if (wasTurned || wasPitchDown || wasTurningExtreme) {
+      if (wasLookingDown) {
+        const downRes = this.downLookLeaky.update(true, effectiveDtSec);
+        downDurationSec = Math.min(10.0, downRes.elapsedSec);
+        lookingAwayFaceLost = true;
+        if (!this.lookingDownFaceLostLogged && downDurationSec >= distTimings.down.tier1Chime) {
+          this.lookingDownFaceLostLogged = true;
+          infoEvents.push({
+            title: 'Looking far down (phone/lap)',
+            detail: `Face lost while looking down (pitch ${this.lastKnownPitch.toFixed(0)}°, gaze ${this.lastKnownEyeLookDown.toFixed(2)})`,
+          });
+        }
+      } else if (!isReversing && (wasTurned || wasTurningExtreme)) {
         if (this.faceLostDistractionStartMs === null) {
-          const existing = this.yawOutActiveStartMs ?? this.pitchDownActiveStartMs;
-          this.faceLostDistractionStartMs = existing ?? timestampMs;
+          this.faceLostDistractionStartMs = this.yawOutActiveStartMs ?? timestampMs;
         }
         const elapsed = Math.max(0, (timestampMs - this.faceLostDistractionStartMs) / 1000);
-        if (elapsed <= 10.0) {
+        if (elapsed <= Math.max(15.0, distTimings.side.tier3Urgent + 2.0)) {
           lookingAwayFaceLost = true;
-          if (wasPitchDown && !wasTurned) downDurationSec = elapsed;
-          else sideDurationSec = elapsed;
+          sideDurationSec = elapsed;
 
           if (!this.lookingAwayLogged && elapsed >= distTimings.side.tier1Chime) {
             this.lookingAwayLogged = true;
@@ -507,19 +598,28 @@ export class DmsStateMachine {
 
     const distractionDurationSec = Math.max(sideDurationSec, downDurationSec);
 
-    // 7. Phone use (hand in lower frame + pitch-down)
-    let phoneUseSec = 0;
-    const pitchDownEffective = faceDetected
-      ? input.pitchDeg > DISTRACTION_LIMITS_DEG.downPitch
-      : this.lastKnownPitch > DISTRACTION_LIMITS_DEG.downPitch && lookingAwayFaceLost;
-    if (pitchDownEffective && input.handInLowerFrame) {
-      if (this.phoneUseStartMs === null) {
-        this.phoneUseStartMs = timestampMs;
-      }
-      phoneUseSec = Math.max(0, (timestampMs - this.phoneUseStartMs) / 1000);
-    } else {
-      this.phoneUseStartMs = null;
+    // 7. Phone use (hand in chin/chest/lower zone + slight downward pitch or gaze, leaky-bucket)
+    const eyeLookDownNow = input.eyeLookDownAvg ?? 0;
+    const phoneDownCondition = faceDetected
+      ? input.pitchDeg >= DISTRACTION_LIMITS_DEG.phoneInHandPitchFloor ||
+        eyeLookDownNow >= DISTRACTION_LIMITS_DEG.phoneInHandEyeLookDown
+      : lookingAwayFaceLost &&
+        (this.lastKnownPitch >= DISTRACTION_LIMITS_DEG.phoneInHandPitchFloor ||
+          this.lastKnownEyeLookDown >= DISTRACTION_LIMITS_DEG.phoneInHandEyeLookDown);
+
+    const effectiveMouthOccluded = Boolean(input.mouthOccluded || input.trainedHandYawnMatch);
+    if (effectiveMouthOccluded) {
+      this.mouthOccludedGraceUntilMs = timestampMs + 1200;
     }
+
+    const phoneUseActive =
+      Boolean(input.handInLowerFrame) &&
+      phoneDownCondition &&
+      !effectiveMouthOccluded &&
+      timestampMs > this.mouthOccludedGraceUntilMs;
+
+    const phoneUseRes = this.phoneUseLeaky.update(phoneUseActive, effectiveDtSec);
+    const phoneUseSec = phoneUseRes.elapsedSec;
 
     // 8. Mouth occlusion (Hand over mouth) & Faster Hand-Yawn (0.4s precursor / 0.8s clue)
     let mouthOcclusionClass: MouthOcclusionClass = 'NONE';
@@ -527,7 +627,7 @@ export class DmsStateMachine {
     let handYawnSec = 0;
     let handYawnNextThresh: number | null = null;
 
-    if (input.mouthOccluded) {
+    if (effectiveMouthOccluded) {
       if (this.mouthOccludedStartMs === null) {
         this.mouthOccludedStartMs = timestampMs;
         this.probableYawnFired = false;
@@ -538,18 +638,23 @@ export class DmsStateMachine {
         mouthOcclusionClass = 'COUGH';
       } else {
         const hadPreYawnJaw = this.preOcclusionBuffer.some(
-          (h) => h.jawOpen > HAND_THRESHOLDS.probableYawnJawPrecursor,
+          (h) =>
+            h.jawOpen > HAND_THRESHOLDS.probableYawnJawPrecursor ||
+            h.mar > HAND_THRESHOLDS.probableYawnMarPrecursor,
         );
         const jawRising =
           this.preOcclusionBuffer.length >= 2 &&
-          this.preOcclusionBuffer[this.preOcclusionBuffer.length - 1]!.jawOpen -
+          (this.preOcclusionBuffer[this.preOcclusionBuffer.length - 1]!.jawOpen -
             this.preOcclusionBuffer[0]!.jawOpen >
-            0.06;
-        const hasPrecursor = hadPreYawnJaw || jawRising;
+            0.05 ||
+            this.preOcclusionBuffer[this.preOcclusionBuffer.length - 1]!.mar -
+              this.preOcclusionBuffer[0]!.mar >
+              0.08);
+        const hasPrecursor = hadPreYawnJaw || jawRising || Boolean(input.trainedHandYawnMatch);
 
         const openness = input.opennessRatio ?? 1;
-        const eyesNarrowing = openness >= 0.5 && openness <= 0.82;
-        const headPitchedBack = input.pitchDeg < -4;
+        const eyesNarrowing = openness >= 0.45 && openness <= 0.88;
+        const headPitchedBack = input.pitchDeg < -2;
         const hasClue = eyesNarrowing || headPitchedBack;
 
         if (hasPrecursor) {
@@ -611,9 +716,13 @@ export class DmsStateMachine {
     const effectiveEyeClosedSec = eyeClosureFrozenByYawn ? 0 : eyeClosureDurationSec;
     const parkingSilencesChime = Boolean(input.parkingMode);
 
-    // Side/back urgent cap: never > Tier 2 in low-speed/parking;
-    // when face lost while turned, cap at Tier 2 unless |lastKnownYaw| > 45° for >= tier3Urgent
+    // Side/back look policy:
+    // - While reversing (isReversing): completely ignore side/back looks
+    // - Under 25 km/h (lowSpeedRelaxed): only activate CHIME once per look-away episode (never VOICE/URGENT)
+    // - When face lost while turned: cap at Tier 2 unless |lastKnownYaw| > 45° for >= tier3Urgent
+    const sideVoiceAllowed = !isReversing && !lowSpeedRelaxed;
     const sideUrgentAllowed =
+      !isReversing &&
       !lowSpeedRelaxed &&
       (!lookingAwayFaceLost || Math.abs(this.lastKnownYaw) > DISTRACTION_LIMITS_DEG.extremeLostYaw);
 
@@ -635,6 +744,23 @@ export class DmsStateMachine {
         source: `Microsleep ${eyeClosureDurationSec.toFixed(1)} s`,
         eventToAlertLatencyMs: (eyeClosureDurationSec - eyeTiers.tier3Urgent) * 1000,
         category: 'DROWSINESS',
+      };
+    } else if (phoneCallDurationSec >= HAND_THRESHOLDS.phoneCallUrgentSec) {
+      candidateAlert = {
+        level: 'URGENT',
+        message: 'Put the phone down! Keep your attention on the road',
+        source: `Phone call posture ${phoneCallDurationSec.toFixed(1)} s`,
+        eventToAlertLatencyMs:
+          (phoneCallDurationSec - HAND_THRESHOLDS.phoneCallUrgentSec) * 1000,
+        category: 'DISTRACTION',
+      };
+    } else if (phoneUseSec >= HAND_THRESHOLDS.phoneUseUrgentSec) {
+      candidateAlert = {
+        level: 'URGENT',
+        message: 'Put the phone down! Keep your attention on the road',
+        source: `Phone use (hand + look-down) ${phoneUseSec.toFixed(1)} s`,
+        eventToAlertLatencyMs: (phoneUseSec - HAND_THRESHOLDS.phoneUseUrgentSec) * 1000,
+        category: 'DISTRACTION',
       };
     } else if (downDurationSec >= distTimings.down.tier3Urgent && !lowSpeedRelaxed) {
       candidateAlert = {
@@ -674,28 +800,31 @@ export class DmsStateMachine {
     } else if (phoneCallDurationSec >= HAND_THRESHOLDS.phoneCallVoiceSec) {
       candidateAlert = {
         level: 'VOICE',
-        message: 'Please avoid holding the phone while driving',
+        message: 'Please stop using your phone while driving',
         source: `Phone call posture ${phoneCallDurationSec.toFixed(1)} s`,
         eventToAlertLatencyMs:
           (phoneCallDurationSec - HAND_THRESHOLDS.phoneCallVoiceSec) * 1000,
         category: 'DISTRACTION',
       };
     } else if (
-      phoneUseSec >= distTimings.down.tier2Voice ||
+      phoneUseSec >= HAND_THRESHOLDS.phoneUseVoiceSec ||
       downDurationSec >= distTimings.down.tier2Voice
     ) {
+      const isPhoneUse = phoneUseSec >= HAND_THRESHOLDS.phoneUseVoiceSec;
       candidateAlert = {
         level: 'VOICE',
-        message: 'Eyes on the road',
-        source:
-          phoneUseSec >= distTimings.down.tier2Voice
-            ? `Phone use (hand + look-down) ${phoneUseSec.toFixed(1)} s`
-            : `Down look ${downDurationSec.toFixed(1)} s`,
-        eventToAlertLatencyMs:
-          (Math.max(phoneUseSec, downDurationSec) - distTimings.down.tier2Voice) * 1000,
+        message: isPhoneUse
+          ? 'Focus on the road — avoid using your phone'
+          : 'Focus on the road',
+        source: isPhoneUse
+          ? `Phone use (hand + look-down) ${phoneUseSec.toFixed(1)} s`
+          : `Down look ${downDurationSec.toFixed(1)} s`,
+        eventToAlertLatencyMs: isPhoneUse
+          ? (phoneUseSec - HAND_THRESHOLDS.phoneUseVoiceSec) * 1000
+          : (downDurationSec - distTimings.down.tier2Voice) * 1000,
         category: 'DISTRACTION',
       };
-    } else if (sideDurationSec >= distTimings.side.tier2Voice) {
+    } else if (sideVoiceAllowed && sideDurationSec >= distTimings.side.tier2Voice) {
       candidateAlert = {
         level: 'VOICE',
         message: 'Eyes on the road',
@@ -748,20 +877,29 @@ export class DmsStateMachine {
       };
     } else if (
       !parkingSilencesChime &&
-      (phoneUseSec >= distTimings.down.tier1Chime || downDurationSec >= distTimings.down.tier1Chime)
+      (phoneUseSec >= HAND_THRESHOLDS.phoneUseChimeSec || downDurationSec >= distTimings.down.tier1Chime)
     ) {
       candidateAlert = {
         level: 'CHIME',
         message: 'Downward glance / phone look',
         source:
-          phoneUseSec >= distTimings.down.tier1Chime
+          phoneUseSec >= HAND_THRESHOLDS.phoneUseChimeSec
             ? `Phone use (hand + look-down) ${phoneUseSec.toFixed(1)} s`
             : `Down look ${downDurationSec.toFixed(1)} s`,
         eventToAlertLatencyMs:
-          (Math.max(phoneUseSec, downDurationSec) - distTimings.down.tier1Chime) * 1000,
+          phoneUseSec >= HAND_THRESHOLDS.phoneUseChimeSec
+            ? (phoneUseSec - HAND_THRESHOLDS.phoneUseChimeSec) * 1000
+            : (downDurationSec - distTimings.down.tier1Chime) * 1000,
         category: 'DISTRACTION',
       };
-    } else if (!parkingSilencesChime && sideDurationSec >= distTimings.side.tier1Chime) {
+    } else if (
+      !isReversing &&
+      sideDurationSec >= distTimings.side.tier1Chime &&
+      !(lowSpeedRelaxed && this.lowSpeedSideChimedForEpisode)
+    ) {
+      if (lowSpeedRelaxed) {
+        this.lowSpeedSideChimedForEpisode = true;
+      }
       candidateAlert = {
         level: 'CHIME',
         message: 'Extended side/back look',
@@ -798,9 +936,14 @@ export class DmsStateMachine {
       const elapsedSinceSame = timestampMs - this.lastAlertTime[lvl];
       const higherThanActive =
         this.activeTier !== null && TIER_RANK[lvl] > TIER_RANK[this.activeTier];
+      const isYawnReady =
+        candidateAlert.category === 'YAWN' && timestampMs - this.lastYawnAlertMs >= 5000;
 
-      if (higherThanActive || elapsedSinceSame >= COOLDOWN_MS[lvl]) {
+      if (higherThanActive || elapsedSinceSame >= COOLDOWN_MS[lvl] || isYawnReady) {
         this.lastAlertTime[lvl] = timestampMs;
+        if (candidateAlert.category === 'YAWN') {
+          this.lastYawnAlertMs = timestampMs;
+        }
         this.activeTier = lvl;
         alertToFire = candidateAlert;
         this.pushTraceDecision(`FIRED: ${lvl} (${candidateAlert.message})`, timestampMs);
@@ -982,6 +1125,7 @@ export class DmsStateMachine {
           nextThresholdSec: nextThreshold(phoneCallDurationSec, [
             HAND_THRESHOLDS.phoneCallHoldSec,
             HAND_THRESHOLDS.phoneCallVoiceSec,
+            HAND_THRESHOLDS.phoneCallUrgentSec,
           ]),
           statusReason: statusFor(
             Boolean(input.handNearEar),
@@ -989,6 +1133,7 @@ export class DmsStateMachine {
             nextThreshold(phoneCallDurationSec, [
               HAND_THRESHOLDS.phoneCallHoldSec,
               HAND_THRESHOLDS.phoneCallVoiceSec,
+              HAND_THRESHOLDS.phoneCallUrgentSec,
             ]),
           ),
         },
@@ -997,13 +1142,18 @@ export class DmsStateMachine {
           value: `lowHand=${String(Boolean(input.handInLowerFrame))}`,
           timerSec: phoneUseSec,
           nextThresholdSec: nextThreshold(phoneUseSec, [
-            distTimings.down.tier1Chime,
-            distTimings.down.tier2Voice,
+            HAND_THRESHOLDS.phoneUseChimeSec,
+            HAND_THRESHOLDS.phoneUseVoiceSec,
+            HAND_THRESHOLDS.phoneUseUrgentSec,
           ]),
           statusReason: statusFor(
             phoneUseSec > 0,
             phoneUseSec,
-            nextThreshold(phoneUseSec, [distTimings.down.tier1Chime, distTimings.down.tier2Voice]),
+            nextThreshold(phoneUseSec, [
+              HAND_THRESHOLDS.phoneUseChimeSec,
+              HAND_THRESHOLDS.phoneUseVoiceSec,
+              HAND_THRESHOLDS.phoneUseUrgentSec,
+            ]),
           ),
         },
       ],
@@ -1021,7 +1171,9 @@ export class DmsStateMachine {
       eyeClosureDurationSec,
       eyesCoveredDurationSec,
       distractionDurationSec,
+      downwardLookDurationSec: downDurationSec,
       phoneCallDurationSec,
+      phoneUseDurationSec: phoneUseSec,
       noFaceDurationSec: noFaceSec,
       recentYawnsCount: this.yawnTimestamps.length,
       eyeRubsCount: this.eyeRubTimestamps.length,
@@ -1048,8 +1200,10 @@ export class DmsStateMachine {
     this.lastKnownYaw = 0;
     this.prevLastKnownYaw = 0;
     this.lastKnownPitch = 0;
+    this.lastKnownEyeLookDown = 0;
     this.faceLostDistractionStartMs = null;
     this.lookingAwayLogged = false;
+    this.lookingDownFaceLostLogged = false;
     this.prevEyeClosed = false;
     this.eyeClosedStartMs = null;
     this.eyesCoveredStartMs = null;
@@ -1059,17 +1213,21 @@ export class DmsStateMachine {
     this.yawnFreezeUntilMs = -Infinity;
     this.yawOutCandidateStartMs = null;
     this.yawOutActiveStartMs = null;
-    this.pitchDownCandidateStartMs = null;
-    this.pitchDownActiveStartMs = null;
+    this.downLookLeaky.reset();
+    this.downLookMaxElapsed = 0;
     this.mouthOccludedStartMs = null;
+    this.mouthOccludedGraceUntilMs = -Infinity;
     this.probableYawnFired = false;
-    this.handNearEarStartMs = null;
+    this.lastYawnAlertMs = -Infinity;
+    this.phoneCallLeaky.reset();
+    this.phoneCallMaxElapsed = 0;
     this.confirmedGlassesHandStartMs = null;
     this.lastAdjustingGlassesSuppressedMs = -Infinity;
     this.lastAdjustingGlassesDebug = 'None';
-    this.phoneUseStartMs = null;
+    this.phoneUseLeaky.reset();
     this.lastAlertTime = { CHIME: -Infinity, VOICE: -Infinity, URGENT: -Infinity };
     this.activeTier = null;
+    this.lowSpeedSideChimedForEpisode = false;
     this.normalSinceMs = null;
     this.recentDecisions = [];
     this.lastFrameGapMs = null;

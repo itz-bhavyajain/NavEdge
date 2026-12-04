@@ -79,6 +79,21 @@ function handOverlapsBox(hand: readonly Point2D[], targetBox: Box | null): { ove
   return { overlaps: false, ratio };
 }
 
+function handLandmarkBelow(hands: ReadonlyArray<readonly Point2D[]>, yLimit: number): boolean {
+  for (const h of hands) {
+    const wrist = h[0];
+    const palm = h[9];
+    const indexTip = h[8];
+    const middleTip = h[12];
+    const palmBelow = Boolean((wrist && wrist.y > yLimit) || (palm && palm.y > yLimit));
+    const fingersBelow = Boolean(
+      (!indexTip || indexTip.y > yLimit - 0.05) && (!middleTip || middleTip.y > yLimit - 0.05),
+    );
+    if (palmBelow && fingersBelow) return true;
+  }
+  return false;
+}
+
 export interface HandSpatialFlags {
   handDetected: boolean;
   handOverMouthRaw: boolean;
@@ -165,6 +180,9 @@ export function analyzeHandFaceSpatial(
   const rightEarPts = RIGHT_EAR_CHEEK_INDICES.map((i) => faceLandmarks[i]).filter((p): p is Point2D => Boolean(p));
   const leftEarBox = computeBox(leftEarPts, HAND_THRESHOLDS.earBoxPaddingRatio);
   const rightEarBox = computeBox(rightEarPts, HAND_THRESHOLDS.earBoxPaddingRatio);
+  // Extend ear boxes slightly downward to cover phone-to-jaw/ear grips
+  if (leftEarBox) leftEarBox.maxY += 0.08;
+  if (rightEarBox) rightEarBox.maxY += 0.08;
 
   const handOverMouthRaw = hands.some((h) => handOverlapsBox(h, mouthBox).overlaps);
 
@@ -183,13 +201,23 @@ export function analyzeHandFaceSpatial(
     );
   const handNearFace = hands.some((h) => handOverlapsBox(h, faceBox).overlaps);
 
+  // Phone-in-hand posture zone: hand below mouth/chin level (chest/steering area)
+  // and NOT overlapping mouth, eyes, or upper/mid face (prevents hand-over-mouth yawn from triggering Phone Use)
+  const mouthBottomY = mouthBox ? mouthBox.maxY : 0.62;
+  const palmOrWrist = handLandmarkBelow(hands, mouthBottomY + 0.04);
+  const handInPhoneZone =
+    !handOverMouthRaw &&
+    !handNearEyeRaw &&
+    !handNearEarRaw &&
+    palmOrWrist;
+
   return {
     handDetected: true,
     handOverMouthRaw,
     handNearEyeRaw,
     eyeOverlapRatio: maxEyeOverlap,
     handNearEarRaw,
-    handInLowerFrame,
+    handInLowerFrame: handInLowerFrame || handInPhoneZone,
     handNearFace,
     faceBox,
   };
@@ -249,14 +277,19 @@ export class HandTemporalHold {
   private lastScore = 0;
   private lastSeenMs = -Infinity;
 
-  update(hands: Point2D[][], timestampMs: number, score = 1): { hands: Point2D[][]; score: number } {
+  update(
+    hands: Point2D[][],
+    timestampMs: number,
+    score = 1,
+    holdMs: number = HAND_THRESHOLDS.temporalHoldMs,
+  ): { hands: Point2D[][]; score: number } {
     if (hands.length > 0) {
       this.lastHands = hands;
       this.lastScore = score;
       this.lastSeenMs = timestampMs;
       return { hands, score };
     }
-    if (timestampMs - this.lastSeenMs <= HAND_THRESHOLDS.temporalHoldMs) {
+    if (timestampMs - this.lastSeenMs <= holdMs) {
       return { hands: this.lastHands, score: this.lastScore };
     }
     this.lastHands = [];

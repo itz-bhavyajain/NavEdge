@@ -101,11 +101,15 @@ export function evaluateEyeClosureFusion(params: {
     eyeClosed = blendSaysClosed;
   } else if (options.glareDetected) {
     // Glare detected over lens: weight blendshape heavily
-    eyeClosed = blinkBlendshape > blendThresh || (earSaysClosed && blinkBlendshape > 0.32);
+    eyeClosed = blinkBlendshape > blendThresh || (earSaysClosed && blinkBlendshape > 0.28);
   } else {
     switch (options.fusionMode) {
       case 'AND':
-        eyeClosed = earSaysClosed && blendSaysClosed;
+        // Both agree on gentle closure, OR decisive geometric/blendshape closure
+        eyeClosed =
+          (earSaysClosed && blendSaysClosed) ||
+          opennessRatio < options.opennessRatioThreshold - 0.14 ||
+          blinkBlendshape > 0.62;
         break;
       case 'OR':
         eyeClosed = earSaysClosed || blendSaysClosed;

@@ -9,6 +9,9 @@ interface HotkeyHandlers {
   onToggleOffline: () => void;
   onToggleBackupMode: () => void;
   onToggleDiagnostics: () => void;
+  onToggleReverse: () => void;
+  onTogglePark: () => void;
+  onSpeedDelta: (deltaKmh: number) => void;
   onSwitchTab: (tab: AppTab) => void;
   onToggleFullscreen: () => void;
 }
@@ -55,6 +58,22 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
         case 'd':
           e.preventDefault();
           handlers.onToggleDiagnostics();
+          break;
+        case 'r':
+          e.preventDefault();
+          handlers.onToggleReverse();
+          break;
+        case 'p':
+          e.preventDefault();
+          handlers.onTogglePark();
+          break;
+        case 'arrowright':
+          e.preventDefault();
+          handlers.onSpeedDelta(5);
+          break;
+        case 'arrowleft':
+          e.preventDefault();
+          handlers.onSpeedDelta(-5);
           break;
         case '1':
           e.preventDefault();

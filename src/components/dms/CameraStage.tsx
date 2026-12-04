@@ -113,6 +113,14 @@ export const CameraStage: React.FC<CameraStageProps> = ({
         </div>
       )}
 
+      {/* Tinted Sunglasses Warning */}
+      {!isBackup && hud.faceDetected && hud.sunglassesDetected && (
+        <div className="absolute top-12 right-3 z-20 max-w-sm px-3 py-1.5 rounded-xl bg-cockpit-amber/20 border border-cockpit-amber text-cockpit-amber text-xs font-semibold backdrop-blur-md">
+          Tinted sunglasses detected — Eye tracking and drowsiness alerts may not be accurate. Kindly
+          make sure the eyes are visible.
+        </div>
+      )}
+
       {/* Low FPS Warning & Framing Hint */}
       <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none">
         {hud.lowFpsWarning && (

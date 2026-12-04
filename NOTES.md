@@ -45,3 +45,36 @@
 3. **"Adjusting glasses" over-firing (42x in 6 min):** Unconfirmed low-confidence hand false positives near glasses triggered suppression repeatedly. Fixed by requiring a **confirmed moving hand** (`handScore >= 0.60`, `HandMotionTracker`, `5 s` cooldown) and never suppressing closure that continues after the hand leaves.
 4. **Lenient Driver-Realistic Distraction:** Split into **Side/Back Look** (`|yaw| > 25°`: `4.0 s / 6.0 s / 9.0 s`) and **Down Look** (`pitch > 18°`: `2.0 s / 3.5 s / 6.0 s`), scaled by `Relaxed (×1.5)` / `Balanced (×1.0)` / `Strict (×0.7)` and `[SIMULATED]` `vehicle: { speedKmh, parkingMode }` (`< 8 km/h` or Parking `×2.5`, `>= 80 km/h` side `×0.8`).
 5. **Faster Hand-Yawn:** `0.4 s` with `jawOpen` precursor (`> 0.25` or rising in `1.0 s` buffer), `0.8 s` with eye-narrowing/pitch-back clue.
+
+---
+
+## Module 1.4 — Dual-Mode UI (`/` vs `/admin`), Live Sync, Pose Trainer & Addendum
+
+1. **Dual-Route Architecture:** `/` (`driver` mode) presents a clean OEM cockpit (state + Safety Score, clean detection chips, visual Attention Gauge without ms/s debug numbers, and Cabin Audio Awareness ON by default). `/admin` or `#/admin` (`admin` mode) exposes the full engineering console, Diagnostics (`[D]`), Performance profiler, Benchmark Recorder, and Pose Training Studio.
+2. **Zero-Backend Live Sync (`src/state/syncChannel.ts`):** Uses `BroadcastChannel('navedge_live_sync')` + `localStorage` (`navedge_shared_config_v1` & `navedge_pose_profile_v1`) so any threshold, sensitivity, vehicle speed/parking mode, or trained pose profile updated in `/admin` syncs to `/` instantaneously without a page reload.
+3. **Modular 10-Frame Pose Training Studio (`src/components/admin/PoseTrainingStudio.tsx` & `src/vision/poseProfile.ts`):** Captures 10 valid frames of pure numerical feature vectors per sub-pose (independent `With Glasses` and `Without Glasses` eyes branches, mouth/yawn, and phone/posture), computes median + IQR centroids, and applies thresholds via simple arithmetic (`< 0.05 ms` overhead, zero images saved).
+4. **Addendum Fixes:** Side/back look timers set to `8.0 s / 10.0 s / 13.0 s` (down look `2.5 s / 4.0 s / 6.5 s`), and removed Tier 2 cap on Phone on Ear (`1.5 s / 3.0 s / 6.0 s URGENT`) and Phone Use (`1.5 s / 3.0 s / 5.5 s URGENT`).
+
+---
+
+## Module 1.5 — Screen-Recording Diagnosis & Downward Look / Phone-Use / Phone-on-Ear Fixes
+
+### Findings from `Screen Recording 2026-12-04 224903.mp4`
+1. **Looking down at lap/phone (`00:10–00:31`):** `18°` pitch-down was too strict and ignored `eyeLookDown` blendshapes; when extreme downward tilt caused `FaceLandmarker` to drop the face (`00:18`), the state flipped to `NO_FACE` instead of continuing the downward-look timer.
+2. **Phone-in-hand in chest/chin area (`00:34–00:41`):** `HandLandmarker` tracked the hand clearly in front of the chest (`y = 0.50–0.85`), but `Phone Use` missed it because it required `y > 0.62` and steep `pitch > 18°`.
+3. **Phone-on-ear (`00:49–01:15`):** Brief 1–2 frame hand-tracking flickers hard-reset `handNearEarStartMs = null`, delaying `CHIME` to ~13 s and `VOICE` to ~22 s.
+
+### What Changed
+- **Downward Look (`4.0 s / 6.0 s / 8.0 s`):** Lowered `downPitch` to `11°`, fused `eyeLookDownAvg >= 0.42` (with `pitch >= 5°`), and added `faceLostWhileLookingDown` continuation up to `10.0 s` (`lastKnownPitch >= 10°` or `lastKnownEyeLookDown >= 0.38`) without flipping to `NO_FACE`.
+- **Phone-in-Hand (`3.0 s / 5.0 s / 7.5 s`):** Expanded phone zone to any hand below eye level (`y > 0.42` / `eyeMaxY`) combined with `pitch >= 7°` or `eyeLookDown >= 0.35`.
+- **Phone-on-Ear (`2.0 s / 4.0 s / 6.5 s`) & Leaky-Bucket Timers:** Increased `HandTemporalHold` to `750 ms` when `FPS < 20` (`450 ms` otherwise), expanded ear-cheek boxes (`0.65` padding + downward jaw extension), and replaced hard resets on `Phone on Ear`, `Phone Use`, and `Downward Look` with a **leaky-bucket timer** (`-0.6×dt` decay during `< 1.0 s` drops, hard reset only after `> 1.0 s`).
+
+### Findings from `Screen Recording 2026-12-04 231240.mp4` & Fixes
+1. **Hard-squeeze eye closure (`00:13–00:19`):** `DEFAULT_OPENNESS_RATIO_THRESHOLD` (`0.60`) + `AND` blendshape `0.45` was too strict for gentle eye closures behind glasses. Raised default openness threshold to `0.68`, lowered blendshape agreement to `0.35`, and allowed decisive geometric (`< threshold - 0.14`) or blendshape (`> 0.62`) closure.
+2. **Confirmed yawns silent (`01:08–01:19`):** A recent distraction `VOICE` cooldown (`10 s`) swallowed the 1-frame `yawnTriggered` pulse. Added an independent `5.0 s` yawn cooldown (`lastYawnAlertMs`) so confirmed yawns always speak immediately.
+3. **Hand-over-mouth triggering `Phone Use` (`00:24–00:55`, `01:25–01:29`):** Wrist/palm landmarks extending to the chin triggered `handInPhoneZone` during mouth-occlusion flickers. Restricted `handInPhoneZone` to hands whose palm/wrist and fingertips are below `mouthBottomY + 0.04`, and blocked `phoneUse` during `mouthOccluded` + `1.2 s` grace.
+
+### Module 1.6 — Driver UI Polish, Reversing (`[R]`) & Speed Control (`←`/`→`)
+- **Minimal Driver Header (`/`):** Removed engineering status pills from `/` top header while keeping Brand, `Admin Lab ↗`, `CLOCK`, `SESSION`, `driverState`, and the 4 navigation tabs.
+- **Reversing (`[R]`) & Low-Speed (`< 25 km/h`):** Added `DriverVehicleBar.tsx` on `/` with `←`/`→` speed control (`0–120 km/h`) and `[R]` Reverse Gear toggle. Reversing ignores all side/back look alerts; `< 25 km/h` chimes once per side look without escalating to `VOICE`/`URGENT`.
+- **Side/Back Look & Hand-Yawn Tuning:** Increased side/back look timers to `10.0 s / 13.0 s / 16.0 s`, and tuned hand-yawn precursors (`jawOpen > 0.20`, `mar > 0.35`, `0.7 s` clue confirm).
