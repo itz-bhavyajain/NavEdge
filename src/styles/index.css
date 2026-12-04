@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --cockpit-bg: #0B111A;
+  --cockpit-card: #131C2B;
+  --cockpit-border: #1F2D42;
+  --cockpit-cyan: #06B6D4;
+  --cockpit-emerald: #10B981;
+  --cockpit-amber: #F59E0B;
+  --cockpit-coral: #EF4444;
+  --cockpit-text: #E6EDF7;
+  --cockpit-muted: #8A9BB5;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--cockpit-bg);
+    color: var(--cockpit-text);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-card {
+  background-color: var(--cockpit-card);
+  border: 1px solid var(--cockpit-border);
+  border-radius: 14px;
+}
+
+.cockpit-card-active {
+  background-color: var(--cockpit-card);
+  border: 1px solid rgba(6, 182, 212, 0.5);
+  border-radius: 14px;
+  box-shadow: inset 0 0 18px rgba(6, 182, 212, 0.14), 0 0 12px rgba(6, 182, 212, 0.12);
+}
+
+/* Night / IR Cabin Sim Mode filter (visual simulation of 940nm cabin IR sensor) */
+.night-ir-filter {
+  filter: grayscale(100%) contrast(1.35) brightness(0.92);
+}
+
+@keyframes urgentPulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 4px rgba(239, 68, 68, 0.9), inset 0 0 36px rgba(239, 68, 68, 0.45);
+  }
+  50% {
+    box-shadow: inset 0 0 0 6px rgba(239, 68, 68, 1), inset 0 0 54px rgba(239, 68, 68, 0.65);
+  }
+}
+
+.urgent-frame-pulse {
+  animation: urgentPulse 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  /* Urgent alert border still pulses for safety visibility */
+  .urgent-frame-pulse {
+    animation: urgentPulse 0.9s ease-in-out infinite !important;
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+}

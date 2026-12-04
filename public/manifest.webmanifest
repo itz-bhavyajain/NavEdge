@@ -1,0 +1,16 @@
+{
+  "name": "Suzuki Connect Edge+",
+  "short_name": "Edge+",
+  "description": "Offline-First Edge-AI Safety & V2I Mesh PoC by Team NavEdge",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B111A",
+  "theme_color": "#0B111A",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

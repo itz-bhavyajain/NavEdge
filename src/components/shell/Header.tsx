@@ -1,0 +1,111 @@
+import React, { useEffect, useState } from 'react';
+import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEdge } from '../../state/EdgeContext';
+import { StatusPills } from './StatusPills';
+import type { DriverState } from '../../types/edge';
+
+interface HeaderProps {
+  onOpenPrivacy: () => void;
+}
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const STATE_STYLES: Record<
+  DriverState,
+  { label: string; classes: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  ALERT: {
+    label: 'ALERT',
+    classes: 'bg-cockpit-emerald/15 border-cockpit-emerald/50 text-cockpit-emerald',
+    icon: ShieldCheck,
+  },
+  FATIGUED: {
+    label: 'FATIGUED',
+    classes: 'bg-cockpit-amber/15 border-cockpit-amber/60 text-cockpit-amber',
+    icon: Activity,
+  },
+  DROWSY: {
+    label: 'DROWSY',
+    classes: 'bg-cockpit-coral/20 border-cockpit-coral/70 text-cockpit-coral',
+    icon: ShieldAlert,
+  },
+  DISTRACTED: {
+    label: 'DISTRACTED',
+    classes: 'bg-cockpit-coral/20 border-cockpit-coral/70 text-cockpit-coral',
+    icon: AlertTriangle,
+  },
+  NO_FACE: {
+    label: 'NO FACE',
+    classes: 'bg-white/5 border-cockpit-border text-cockpit-muted',
+    icon: EyeOff,
+  },
+};
+
+export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy }) => {
+  const { state } = useEdge();
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const clockStr = new Date(now).toLocaleTimeString('en-IN', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const sessionStr = formatDuration(now - state.sessionStartMs);
+
+  const chip = STATE_STYLES[state.driverState];
+  const ChipIcon = chip.icon;
+
+  return (
+    <header className="sticky top-0 z-40 bg-cockpit-bg/95 backdrop-blur-md border-b border-cockpit-border px-4 lg:px-6 py-3">
+      <div className="max-w-[1920px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-cockpit-cyan shadow-cyan-glow" />
+              <h1 className="text-lg font-bold tracking-tight text-cockpit-text">
+                Suzuki Connect Edge+
+              </h1>
+            </div>
+            <p className="text-xs text-cockpit-muted">
+              Offline-First Edge-AI Safety &amp; V2I Mesh • Team NavEdge
+            </p>
+          </div>
+
+          <StatusPills onOpenPrivacy={onOpenPrivacy} />
+        </div>
+
+        <div className="flex items-center gap-3 self-start xl:self-auto">
+          <div className="px-3 py-1.5 rounded-xl bg-cockpit-card border border-cockpit-border text-xs">
+            <span className="text-cockpit-muted mr-1.5">CLOCK</span>
+            <span className="font-mono font-semibold tabular-nums text-cockpit-text">
+              {clockStr}
+            </span>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl bg-cockpit-card border border-cockpit-border text-xs">
+            <span className="text-cockpit-muted mr-1.5">SESSION</span>
+            <span className="font-mono font-semibold tabular-nums text-cockpit-cyan">
+              {sessionStr}
+            </span>
+          </div>
+          <div
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold ${chip.classes}`}
+          >
+            <ChipIcon className="w-4 h-4" />
+            <span>{chip.label}</span>
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+};

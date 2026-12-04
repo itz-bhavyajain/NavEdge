@@ -1,0 +1,159 @@
+export type VoicePlaybackStatus = 'IDLE' | 'OK' | 'FAILED';
+
+type StatusListener = (status: VoicePlaybackStatus, detail: string) => void;
+
+class SpeechEngine {
+  private selectedVoice: SpeechSynthesisVoice | null = null;
+  private initialized = false;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private speakDelayTimer: number | null = null;
+  private watchdogTimer: number | null = null;
+  private status: VoicePlaybackStatus = 'IDLE';
+  private detail = 'Ready';
+  private lastStartLatencyMs: number | null = null;
+  private listeners = new Set<StatusListener>();
+
+  init(): void {
+    if (this.initialized || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return;
+    }
+    this.initialized = true;
+    const pickVoice = () => {
+      const voices = window.speechSynthesis.getVoices();
+      if (voices.length === 0) return;
+      const enIn = voices.find((v) => v.lang.toLowerCase() === 'en-in');
+      const enAny = voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+      this.selectedVoice = enIn ?? enAny ?? voices[0] ?? null;
+    };
+
+    pickVoice();
+    window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  }
+
+  private setStatus(status: VoicePlaybackStatus, detail: string): void {
+    this.status = status;
+    this.detail = detail;
+    this.listeners.forEach((fn) => fn(status, detail));
+  }
+
+  getStatus(): { status: VoicePlaybackStatus; detail: string; lastStartLatencyMs: number | null } {
+    return { status: this.status, detail: this.detail, lastStartLatencyMs: this.lastStartLatencyMs };
+  }
+
+  subscribe(fn: StatusListener): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  private clearTimers(): void {
+    if (this.speakDelayTimer !== null) {
+      clearTimeout(this.speakDelayTimer);
+      this.speakDelayTimer = null;
+    }
+    if (this.watchdogTimer !== null) {
+      clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  /**
+   * Reliable Chrome speechSynthesis wrapper:
+   *  - cancels any queued speech, waits ~60 ms, resumes if paused
+   *  - retains global utterance reference to prevent GC
+   *  - triggers onFallback if onstart does not fire within 800 ms or onerror occurs
+   */
+  speak(text: string, volume = 1, onFallback?: () => void): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      this.setStatus('FAILED', 'speechSynthesis unavailable');
+      onFallback?.();
+      return;
+    }
+
+    try {
+      this.init();
+      this.clearTimers();
+      window.speechSynthesis.cancel();
+
+      const callStartMs = performance.now();
+      this.speakDelayTimer = window.setTimeout(() => {
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+
+          const utter = new SpeechSynthesisUtterance(text);
+          this.activeUtterance = utter; // keep global ref so GC doesn't drop it
+
+          if (this.selectedVoice) {
+            utter.voice = this.selectedVoice;
+          }
+          utter.rate = 0.95;
+          utter.volume = Math.max(0, Math.min(1, volume));
+
+          let started = false;
+          let fellBack = false;
+
+          const triggerFallback = (reason: string) => {
+            if (fellBack) return;
+            fellBack = true;
+            this.clearTimers();
+            this.lastStartLatencyMs = null;
+            this.setStatus('FAILED', reason);
+            onFallback?.();
+          };
+
+          utter.onstart = () => {
+            started = true;
+            if (this.watchdogTimer !== null) {
+              clearTimeout(this.watchdogTimer);
+              this.watchdogTimer = null;
+            }
+            const elapsed = Math.round(performance.now() - callStartMs);
+            this.lastStartLatencyMs = elapsed;
+            this.setStatus('OK', `Voice: started in ${elapsed} ms`);
+          };
+
+          utter.onend = () => {
+            if (this.activeUtterance === utter) {
+              this.activeUtterance = null;
+            }
+          };
+
+          utter.onerror = () => {
+            triggerFallback('speechSynthesis error — fallback chime');
+          };
+
+          this.watchdogTimer = window.setTimeout(() => {
+            if (!started) {
+              triggerFallback('onstart timeout (>800 ms) — fallback chime');
+            }
+          }, 800);
+
+          window.speechSynthesis.speak(utter);
+        } catch {
+          this.setStatus('FAILED', 'speechSynthesis exception — fallback chime');
+          onFallback?.();
+        }
+      }, 60);
+    } catch {
+      this.setStatus('FAILED', 'speechSynthesis blocked');
+      onFallback?.();
+    }
+  }
+
+  cancel(): void {
+    this.clearTimers();
+    this.activeUtterance = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export const speechEngine = new SpeechEngine();
