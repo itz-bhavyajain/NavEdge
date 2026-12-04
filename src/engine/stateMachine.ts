@@ -35,6 +35,7 @@ export interface DmsFrameInput {
   speedKmh?: number;
   parkingMode?: boolean;
   gear?: VehicleGear;
+  customDownPitchDeg?: number;
   eyesOccluded?: boolean;
   mouthOccluded?: boolean;
   trainedHandYawnMatch?: boolean;
@@ -528,8 +529,9 @@ export class DmsStateMachine {
       }
 
       const eyeLookDown = input.eyeLookDownAvg ?? 0;
+      const downPitchThresh = input.customDownPitchDeg ?? DISTRACTION_LIMITS_DEG.downPitch;
       const isLookingDown =
-        input.pitchDeg >= DISTRACTION_LIMITS_DEG.downPitch ||
+        input.pitchDeg >= downPitchThresh ||
         (eyeLookDown >= DISTRACTION_LIMITS_DEG.eyeLookDownTrigger &&
           input.pitchDeg >= DISTRACTION_LIMITS_DEG.eyeLookDownPitchFloor);
 

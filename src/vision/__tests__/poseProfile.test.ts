@@ -5,6 +5,7 @@ import {
   createEmptyPoseProfile,
   deriveEyesThresholds,
   matchesTrainedHandYawn,
+  matchesTrainedPhoneOnEar,
   type PoseFeatureVector,
 } from '../poseProfile';
 import { mergeSharedConfig } from '../../state/syncChannel';
@@ -121,6 +122,20 @@ describe('PoseProfile centroids & personalized thresholds (Module 1.4)', () => {
     );
     expect(
       matchesTrainedHandYawn(profile, { earAvg: 0.25, pitch: -3, handDetected: 1, handMouthOverlap: 0 }),
+    ).toBe(true);
+  });
+
+  it('matchesTrainedPhoneOnEar returns true for matching trained centroid and false when untrained', () => {
+    const profile = createEmptyPoseProfile();
+    expect(
+      matchesTrainedPhoneOnEar(profile, { handDetected: 1, handEarOverlap: 0, yaw: 5, pitch: 2 }),
+    ).toBe(false);
+
+    profile.posture.phoneOnEar = computeFeatureCentroid(
+      makeSamples(10, { handDetected: 1, handEarOverlap: 1, yaw: 6, pitch: 2 }),
+    );
+    expect(
+      matchesTrainedPhoneOnEar(profile, { handDetected: 1, handEarOverlap: 0, yaw: 8, pitch: 3 }),
     ).toBe(true);
   });
 });

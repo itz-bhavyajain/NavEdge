@@ -236,6 +236,7 @@ export interface AppliedPoseThresholds {
   jawOpenTrigger: number;
   neutralYaw: number;
   neutralPitch: number;
+  phoneDownPitch: number | undefined;
 }
 
 /**
@@ -268,7 +269,25 @@ export function applyPersonalPoseProfile(
     jawOpenTrigger: profile.mouth.derived.jawOpenTrigger ?? YAWN_THRESHOLDS.jawOpenTrigger,
     neutralYaw: profile.posture.derived.neutralYaw ?? 0,
     neutralPitch: profile.posture.derived.neutralPitch ?? 0,
+    phoneDownPitch: profile.posture.derived.phoneDownPitch,
   };
+}
+
+/**
+ * Pure <0.01 ms check against the user's trained 10-frame "Phone on Ear" centroid.
+ */
+export function matchesTrainedPhoneOnEar(
+  profile: PersonalPoseProfile,
+  current: Pick<PoseFeatureVector, 'handDetected' | 'handEarOverlap' | 'yaw' | 'pitch'>,
+): boolean {
+  const trained = profile.posture.phoneOnEar;
+  if (!trained || current.handDetected < 0.5) return false;
+  if (current.handEarOverlap >= 0.5) return true;
+  if (trained.medians.handEarOverlap < 0.5) return false;
+  return (
+    Math.abs(current.yaw - trained.medians.yaw) <= 12 &&
+    Math.abs(current.pitch - trained.medians.pitch) <= 10
+  );
 }
 
 /**

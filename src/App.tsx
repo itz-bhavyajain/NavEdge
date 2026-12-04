@@ -125,10 +125,22 @@ const EdgeCockpit: React.FC = () => {
       if (saved.poseProfile) {
         setPoseProfile(saved.poseProfile);
       }
-      window.setTimeout(() => {
-        applyingRemoteSyncRef.current = false;
-      }, 50);
     }
+    const localProfile = saved?.poseProfile ?? poseProfile;
+    const applied = applyPersonalPoseProfile(localProfile);
+    dispatch({
+      type: 'UPDATE_SETTINGS',
+      payload: {
+        leftEarBaseline: applied.leftEarBaseline,
+        rightEarBaseline: applied.rightEarBaseline,
+        opennessRatioThreshold: applied.opennessRatioThreshold,
+        marThreshold: applied.marThreshold,
+        spectaclesCompensation: localProfile.activeGlassesMode === 'withGlasses',
+      },
+    });
+    window.setTimeout(() => {
+      applyingRemoteSyncRef.current = false;
+    }, 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

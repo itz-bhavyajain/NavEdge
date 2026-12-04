@@ -37,7 +37,11 @@ import { speechEngine, type VoicePlaybackStatus } from '../audio/speech';
 import { drawDmsOverlay } from '../components/dms/OverlayCanvas';
 import type { DriverState } from '../types/edge';
 import {
+  applyPersonalPoseProfile,
+  createEmptyPoseProfile,
   matchesTrainedHandYawn,
+  matchesTrainedPhoneOnEar,
+  type AppliedPoseThresholds,
   type PersonalPoseProfile,
   type PoseFeatureVector,
 } from '../vision/poseProfile';
@@ -259,6 +263,9 @@ export function useDmsLoop({
   vehicleRef.current = state.vehicle;
   const poseProfileRef = useRef(poseProfile);
   poseProfileRef.current = poseProfile;
+  const appliedPoseRef = useRef<AppliedPoseThresholds>(
+    applyPersonalPoseProfile(poseProfile ?? createEmptyPoseProfile()),
+  );
   const coughActiveRef = useRef(coughActiveNow);
   coughActiveRef.current = coughActiveNow;
   const audioLatencyRef = useRef(audioLatencyMs);
@@ -305,6 +312,19 @@ export function useDmsLoop({
   const poseCalSamplesRef = useRef<HeadPose[]>([]);
   const poseCalEndRef = useRef<number>(0);
   const neutralPoseRef = useRef<HeadPose>({ yaw: 0, pitch: 0, roll: 0 });
+
+  useEffect(() => {
+    if (!poseProfile) return;
+    const applied = applyPersonalPoseProfile(poseProfile);
+    appliedPoseRef.current = applied;
+    if (poseProfile.posture.neutralPose) {
+      neutralPoseRef.current = {
+        yaw: applied.neutralYaw,
+        pitch: applied.neutralPitch,
+        roll: 0,
+      };
+    }
+  }, [poseProfile]);
 
   // Engine & filter instances
   const smRef = useRef(new DmsStateMachine());
@@ -473,7 +493,8 @@ export function useDmsLoop({
 
             mar = sig.mar;
             jawOpen = sig.jawOpen;
-            mouthOpen = jawOpen > YAWN_THRESHOLDS.jawOpenTrigger || mar > settings.marThreshold;
+            mouthOpen =
+              jawOpen > appliedPoseRef.current.jawOpenTrigger || mar > settings.marThreshold;
           }
         }
       } else {
@@ -626,7 +647,7 @@ export function useDmsLoop({
           jawOpen = jawSmoothRef.current.update(rawJawOpen, 3);
           mouthOpen =
             !mouthOccluded &&
-            (jawOpen > YAWN_THRESHOLDS.jawOpenTrigger || mar > settings.marThreshold);
+            (jawOpen > appliedPoseRef.current.jawOpenTrigger || mar > settings.marThreshold);
 
           const mat = result.facialTransformationMatrixes?.[0]?.data;
           rawPose = getReliableHeadPose(mat, faceLandmarks);
@@ -833,6 +854,13 @@ export function useDmsLoop({
       const trainedHandYawnMatch = poseProfileRef.current
         ? matchesTrainedHandYawn(poseProfileRef.current, latestFeatureRef.current.vector)
         : false;
+      const trainedPhoneEarMatch = poseProfileRef.current
+        ? matchesTrainedPhoneOnEar(poseProfileRef.current, latestFeatureRef.current.vector)
+        : false;
+      const customDownPitchDeg =
+        appliedPoseRef.current.phoneDownPitch !== undefined
+          ? Math.max(7, Math.min(18, appliedPoseRef.current.phoneDownPitch * 0.75))
+          : undefined;
 
       const smOut = smRef.current.update({
         timestampMs: nowMs,
@@ -853,11 +881,12 @@ export function useDmsLoop({
         speedKmh: vehicle.speedKmh,
         parkingMode: vehicle.parkingMode,
         gear: vehicle.gear,
+        customDownPitchDeg,
         eyesOccluded,
         mouthOccluded,
         trainedHandYawnMatch,
         handNearFace,
-        handNearEar,
+        handNearEar: handNearEar || trainedPhoneEarMatch,
         handNearEye,
         handScore,
         handMoving,
