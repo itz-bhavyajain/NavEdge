@@ -390,8 +390,22 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
       if (sim.outcome && !outcomeRecordedRef.current) {
         outcomeRecordedRef.current = true;
         setEpisodeOutcome(sim.outcome);
-        if (sim.outcome.penalty < 0) {
-          dispatch({ type: 'ADJUST_SCORE', payload: sim.outcome.penalty });
+        // Balanced rolling average across Cabin + Road episodes (recovers on safe saves, never tanks to 46 on 1-2 demos)
+        const episodeScore =
+          sim.outcome.kind === 'COLLISION'
+            ? sim.outcome.penalty <= -25
+              ? 55
+              : sim.outcome.penalty <= -15
+                ? 68
+                : 78
+            : sim.outcome.kind === 'NEAR_MISS'
+              ? 88
+              : 100;
+        const curScore = safetyScoreRef.current;
+        const nextBlended = Math.round(0.75 * curScore + 0.25 * episodeScore);
+        const delta = nextBlended - curScore;
+        if (delta !== 0) {
+          dispatch({ type: 'ADJUST_SCORE', payload: delta });
         }
         if (sim.outcome.kind === 'COLLISION') {
           setCollisionsCount((c) => c + 1);
