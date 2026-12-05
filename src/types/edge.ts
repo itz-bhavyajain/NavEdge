@@ -95,7 +95,8 @@ export type RoadScenarioId =
   | 'STALLED_VEHICLE'
   | 'PEDESTRIAN_DUSK'
   | 'SAFE_PARALLEL_PASS'
-  | 'DEFENSIVE_BRAKE';
+  | 'DEFENSIVE_BRAKE'
+  | 'LANE_DRIFT';
 
 export interface RoadDetection {
   id: string;

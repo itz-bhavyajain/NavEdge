@@ -115,3 +115,9 @@
 - **V2V Mesh (`MeshTab.tsx`):** Auto-plays the 3-step hazard corroboration story once on first visit with a **Replay Story** button; added labelled `250 m` and `500 m` range rings.
 - **Companion (`CompanionTab.tsx`):** Balanced layout with `max-w-md` phone mockup and added **"How the score works"** reward-only note.
 - **Global (`index.css`, `Header.tsx`):** Added `180–200 ms` transitions, `focus-visible` keyboard outlines, and a **Projector** mode toggle in the header for larger text and higher contrast.
+
+## Phase 3 — Deck-Aligned Feature Gaps
+- **SENSE Engine (`src/engine/senseEngine.ts`, `senseEngine.test.ts`):** Pure evaluators for overspeed (`CHIME` > +10% >= 4s, `VOICE` > +20% >= 4s, never `URGENT`), harsh vs defensive braking (`ax < -5 m/s²`), and unsignalled lane drift (`>= 1.5s` `CHIME`, suppressed by turn signal or IMU yaw turn `> 8°/s`).
+- **Road Vision (`RoadVisionTab.tsx`):** Added `LANE_DRIFT` scenario, `Indicator: ON/OFF` toggle, and `[SIMULATED OBD/IMU]` overspeed & harsh-braking classification.
+- **Mesh & B2G (`MeshTab.tsx`):** Added hazard-type selector (`Stalled Vehicle`, `Waterlogging`, `Roadblock / Dug-up Lane`, `Queue Bottleneck`) with distinct colors/voice alerts and an anonymized corridor queue-density heatmap (`[SIMULATED / PROPOSED]`).
+- **Fleet View (`CompanionTab.tsx`):** Added `[SIMULATED]` Commercial Fleet Safety View with 7 Tour/Eeco/Super Carry/Swift vehicles where the ego vehicle is fed live from session metrics.

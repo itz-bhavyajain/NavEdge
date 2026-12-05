@@ -10,8 +10,39 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
+import { AlertEngine } from '../../audio/AlertEngine';
 import { computeAdaptiveSignalMode, queueOrPublishPing } from '../../engine/meshEngine';
 import type { MeshHazard } from '../../types/edge';
+
+const HAZARD_META: Record<
+  MeshHazard['type'],
+  { color: string; shortTag: string; distanceM: number; voiceText: string }
+> = {
+  'Stalled Vehicle': {
+    color: '#EF4444',
+    shortTag: 'STALLED',
+    distanceM: 280,
+    voiceText: 'Stalled vehicle ahead, 280 metres',
+  },
+  Waterlogging: {
+    color: '#38BDF8',
+    shortTag: 'FLOOD',
+    distanceM: 400,
+    voiceText: 'Waterlogging ahead, 400 metres',
+  },
+  'Roadblock / Dug-up Lane': {
+    color: '#F59E0B',
+    shortTag: 'ROADBLOCK',
+    distanceM: 180,
+    voiceText: 'Roadblock ahead, 180 metres',
+  },
+  'Queue Bottleneck': {
+    color: '#A855F7',
+    shortTag: 'QUEUE',
+    distanceM: 320,
+    voiceText: 'Traffic queue bottleneck ahead, 320 metres',
+  },
+};
 
 interface MeshTabProps {
   routeMode: 'driver' | 'admin';
@@ -119,6 +150,8 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
   const meshRef = useRef(mesh);
   meshRef.current = mesh;
   const [driverScenario, setDriverScenario] = useState<string>('CLEAR');
+  const [selectedHazardType, setSelectedHazardType] =
+    useState<MeshHazard['type']>('Waterlogging');
   const storyPlayedRef = useRef(false);
   const storyTimersRef = useRef<number[]>([]);
 
@@ -413,18 +446,19 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
     });
   };
 
-  const injectValidTwoCar = () => {
+  const injectValidTwoCar = (hazType: MeshHazard['type'] = selectedHazardType) => {
     const now = Date.now();
+    const meta = HAZARD_META[hazType];
     const r1 = queueOrPublishPing(isOnline, mesh.hazards, mesh.queuedMessages, {
-      type: 'Waterlogging',
-      distanceM: 220,
+      type: hazType,
+      distanceM: meta.distanceM,
       token: `SIG-SWIFT-${now % 1000}`,
       gridCell: 'IN-MH-MUM-042',
       timestamp: now,
     });
     const r2 = queueOrPublishPing(isOnline, r1.hazards, r1.queuedMessages, {
-      type: 'Waterlogging',
-      distanceM: 235,
+      type: hazType,
+      distanceM: meta.distanceM + 15,
       token: `SIG-BALENO-${(now + 1) % 1000}`,
       gridCell: 'IN-MH-MUM-042',
       timestamp: now + 50,
@@ -436,19 +470,26 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
         hazards: r2.hazards,
         queuedMessages: r2.queuedMessages,
         mqttLog: [r2.mqttEntry, r1.mqttEntry, ...mesh.mqttLog].slice(0, 50),
-        approachingCount: 5,
-        signalMode: computeAdaptiveSignalMode(5),
+        approachingCount: hazType === 'Queue Bottleneck' ? 6 : 5,
+        signalMode: computeAdaptiveSignalMode(hazType === 'Queue Bottleneck' ? 6 : 5),
       },
     });
 
     if (isOnline) {
+      AlertEngine.unlock();
+      AlertEngine.triggerAlert(
+        'VOICE',
+        meta.voiceText,
+        state.settings.voiceAlertsOn,
+        state.settings.masterVolume,
+      );
       dispatch({
         type: 'PUSH_EVENT',
         payload: {
           module: 'MESH',
           severity: 'VOICE',
-          title: '500m Hazard Ahead: Waterlogging (2/2 corroborated)',
-          detail: 'Broadcast verified by 2 independent Suzuki Connect Edge+ nodes',
+          title: `500m Hazard Ahead: ${hazType} (2/2 corroborated)`,
+          detail: meta.voiceText,
           latencyMs: null,
           suppressedByFilter: false,
         },
@@ -776,6 +817,34 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
                 </div>
               </div>
             </div>
+
+            {/* Aggregated Corridor Queue-Density Heatmap */}
+            <div className="space-y-1 pt-1">
+              <div className="flex items-center justify-between text-[11px] text-cockpit-muted">
+                <span>Corridor Queue Density (Anonymized)</span>
+                <span className="font-mono text-[10px] text-cockpit-amber">[SIMULATED / PROPOSED]</span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {[0.2, 0.35, mesh.signalMode === 'ADAPTIVE_50S' ? 0.9 : 0.45, mesh.signalMode === 'ADAPTIVE_50S' ? 0.95 : 0.55, mesh.signalMode === 'ADAPTIVE_50S' ? 0.85 : 0.3].map(
+                  (density, idx) => (
+                    <div
+                      key={idx}
+                      className="h-2.5 rounded-full"
+                      style={{
+                        backgroundColor:
+                          density >= 0.8
+                            ? '#EF4444'
+                            : density >= 0.5
+                              ? '#F59E0B'
+                              : '#10B981',
+                        opacity: 0.35 + density * 0.65,
+                      }}
+                      title={`Segment ${(idx + 1) * 100}m: ${Math.round(density * 100)}% density`}
+                    />
+                  ),
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Admin Injection & Raw MQTT Log */}
@@ -785,11 +854,32 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
                 <div className="font-semibold text-cockpit-text">
                   Admin Anti-Spoofing &amp; Mesh Injector
                 </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="admin-hazard-type" className="text-cockpit-muted">
+                    Hazard Type:
+                  </label>
+                  <select
+                    id="admin-hazard-type"
+                    value={selectedHazardType}
+                    onChange={(e) => setSelectedHazardType(e.target.value as MeshHazard['type'])}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-cockpit-bg border border-cockpit-border text-cockpit-text"
+                  >
+                    {(Object.keys(HAZARD_META) as MeshHazard['type'][]).map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="grid grid-cols-1 gap-2">
                   <button
                     type="button"
                     onClick={() =>
-                      injectPing('Roadblock / Dug-up Lane', 160, `ROGUE-${Date.now() % 1000}`)
+                      injectPing(
+                        selectedHazardType,
+                        HAZARD_META[selectedHazardType].distanceM,
+                        `ROGUE-${Date.now() % 1000}`,
+                      )
                     }
                     className="py-2 px-3 rounded-xl border border-cockpit-amber/60 bg-cockpit-amber/15 text-cockpit-amber font-semibold hover:bg-cockpit-amber/25 text-left"
                   >
@@ -797,11 +887,11 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
                   </button>
                   <button
                     type="button"
-                    onClick={injectValidTwoCar}
+                    onClick={() => injectValidTwoCar(selectedHazardType)}
                     className="py-2 px-3 rounded-xl border border-cockpit-emerald/60 bg-cockpit-emerald/15 text-cockpit-emerald font-semibold hover:bg-cockpit-emerald/25 text-left flex items-center gap-2"
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Inject Valid Hazard (2-Car Corroboration)</span>
+                    <span>Inject Valid {selectedHazardType} (2-Car Corroboration)</span>
                   </button>
                   <button
                     type="button"

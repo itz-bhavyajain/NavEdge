@@ -23,6 +23,11 @@ import {
 } from '../../vision/ttc';
 import { evaluateImuRoadFilter, simulateImuStep } from '../../engine/imuFilter';
 import {
+  classifyHardBraking,
+  evaluateLaneDrift,
+  evaluateOverspeedAlert,
+} from '../../engine/senseEngine';
+import {
   drawCornerReticle,
   drawRoadActor,
   drawRoadEnvironment,
@@ -42,6 +47,7 @@ const SCENARIO_LABELS: Record<RoadScenarioId, string> = {
   PEDESTRIAN_DUSK: 'Pedestrian Crossing (Dusk)',
   SAFE_PARALLEL_PASS: 'Safe Parallel Pass (Must Suppress)',
   DEFENSIVE_BRAKE: 'Defensive Braking Test',
+  LANE_DRIFT: 'Lane Drift (Unsignalled)',
 };
 
 export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
@@ -63,6 +69,13 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     'IMU Ego-Motion & Corridor Filter armed',
   ]);
   const [alertsFiredCount, setAlertsFiredCount] = useState<number>(0);
+  const [turnSignalOn, setTurnSignalOn] = useState<boolean>(false);
+  const turnSignalRef = useRef<boolean>(false);
+  turnSignalRef.current = turnSignalOn;
+  const overspeedStartMsRef = useRef<number | null>(null);
+  const laneDriftStartMsRef = useRef<number | null>(null);
+  const lastLaneDriftAlertMsRef = useRef<number>(-Infinity);
+  const harshLoggedEpisodeRef = useRef<boolean>(false);
 
   const pushFilterDecision = (msg: string) => {
     setFilterDecisions((prev) => (prev[0] === msg ? prev : [msg, ...prev].slice(0, 5)));
@@ -821,7 +834,26 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           pushFilterDecision('Cut-in alert SUPPRESSED: safe parallel pass (<25% corridor)');
         }
         if (bState.phase === 'BRAKING') {
-          pushFilterDecision('Defensive brake: +0 penalty (Reward-Only)');
+          const brakeClass = classifyHardBraking(imu.ax, isHazardScenario);
+          if (brakeClass === 'HARSH_BRAKING' && !harshLoggedEpisodeRef.current) {
+            harshLoggedEpisodeRef.current = true;
+            pushFilterDecision('Harsh braking logged [SIMULATED OBD/IMU] (no hazard ahead)');
+            dispatch({
+              type: 'PUSH_EVENT',
+              payload: {
+                module: 'ROAD',
+                severity: 'CHIME',
+                title: 'Harsh braking [SIMULATED OBD/IMU]',
+                detail: 'Hard deceleration (ax < -5 m/s²) with no forward hazard',
+                latencyMs: null,
+                suppressedByFilter: false,
+              },
+            });
+          } else if (brakeClass === 'DEFENSIVE_REWARDED') {
+            pushFilterDecision('Defensive braking — rewarded (+0 penalty) [SIMULATED OBD/IMU]');
+          }
+        } else {
+          harshLoggedEpisodeRef.current = false;
         }
 
         // Auto-publish Stalled Vehicle ping to Module 3 V2V Mesh
@@ -896,27 +928,72 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               });
             }
           }
-        } else if (
-          v.gear !== 'PARK' &&
-          !bState.active &&
-          activeSpeedKmh > r.overspeedLimitKmh &&
-          nowMs - lastOverspeedMsRef.current >= 12000
-        ) {
-          lastOverspeedMsRef.current = nowMs;
-          const speedMsg = `Speed above ${r.overspeedLimitKmh} km/h — slow down`;
-          activeRoadAlert = speedMsg;
-          AlertEngine.triggerAlert('VOICE', speedMsg, s.voiceAlertsOn, s.masterVolume);
-          dispatch({
-            type: 'PUSH_EVENT',
-            payload: {
-              module: 'ROAD',
-              severity: 'VOICE',
-              title: speedMsg,
-              detail: `Current vehicle speed ${Math.round(activeSpeedKmh)} km/h`,
-              latencyMs: null,
-              suppressedByFilter: false,
-            },
+        } else if (v.gear !== 'PARK' && r.activeScenario === 'LANE_DRIFT') {
+          if (laneDriftStartMsRef.current === null) {
+            laneDriftStartMsRef.current = nowMs;
+          }
+          const driftDurSec = (nowMs - laneDriftStartMsRef.current) / 1000;
+          const driftEval = evaluateLaneDrift({
+            lateralOffsetNorm: Math.min(0.65, driftDurSec * 0.28),
+            driftDurationSec: driftDurSec,
+            turnSignalActive: turnSignalRef.current,
+            yawRateDegPerSec: imu.yawRate,
           });
+          if (driftEval.suppressed) {
+            pushFilterDecision(driftEval.reason);
+            dispatch({ type: 'INCREMENT_ROAD_SUPPRESSION' });
+          } else if (driftEval.alert && nowMs - lastLaneDriftAlertMsRef.current >= 4000) {
+            lastLaneDriftAlertMsRef.current = nowMs;
+            const driftMsg = 'Lane drift detected — check steering';
+            activeRoadAlert = driftMsg;
+            setAlertsFiredCount((c) => c + 1);
+            AlertEngine.triggerAlert('CHIME', driftMsg, s.voiceAlertsOn, s.masterVolume);
+            dispatch({
+              type: 'PUSH_EVENT',
+              payload: {
+                module: 'ROAD',
+                severity: 'CHIME',
+                title: driftMsg,
+                detail: 'Unsignalled lateral drift >= 1.5 s without IMU turn',
+                latencyMs: null,
+                suppressedByFilter: false,
+              },
+            });
+          }
+        } else {
+          laneDriftStartMsRef.current = null;
+        }
+
+        // Overspeed [SIMULATED OBD/IMU] (>= 4s above +10% CHIME, +20% VOICE, never URGENT)
+        if (v.gear !== 'PARK' && !bState.active && activeSpeedKmh > r.overspeedLimitKmh * 1.1) {
+          if (overspeedStartMsRef.current === null) {
+            overspeedStartMsRef.current = nowMs;
+          }
+          const overDurSec = (nowMs - overspeedStartMsRef.current) / 1000;
+          const overLevel = evaluateOverspeedAlert({
+            speedKmh: activeSpeedKmh,
+            limitKmh: r.overspeedLimitKmh,
+            durationSec: overDurSec,
+          });
+          if (overLevel && nowMs - lastOverspeedMsRef.current >= 10000) {
+            lastOverspeedMsRef.current = nowMs;
+            const speedMsg = `Speed above ${r.overspeedLimitKmh} km/h — slow down`;
+            activeRoadAlert = speedMsg;
+            AlertEngine.triggerAlert(overLevel, speedMsg, s.voiceAlertsOn, s.masterVolume);
+            dispatch({
+              type: 'PUSH_EVENT',
+              payload: {
+                module: 'ROAD',
+                severity: overLevel,
+                title: `${speedMsg} [SIMULATED OBD/IMU]`,
+                detail: `Current vehicle speed ${Math.round(activeSpeedKmh)} km/h`,
+                latencyMs: null,
+                suppressedByFilter: false,
+              },
+            });
+          }
+        } else {
+          overspeedStartMsRef.current = null;
         }
 
         setImuHistory((prev) => [...prev.slice(-19), imu.ax]);
@@ -1214,7 +1291,18 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                 <Activity className="w-4 h-4 text-cockpit-cyan" />
                 <span>IMU Ego-Motion Strip</span>
               </span>
-              <span className="font-mono text-[10px] text-cockpit-amber">[SIMULATED]</span>
+              <span className="font-mono text-[10px] text-cockpit-amber">[SIMULATED OBD/IMU]</span>
+              <button
+                type="button"
+                onClick={() => setTurnSignalOn((prev) => !prev)}
+                className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                  turnSignalOn
+                    ? 'bg-cockpit-emerald/20 border-cockpit-emerald text-cockpit-emerald'
+                    : 'bg-cockpit-bg border-cockpit-border text-cockpit-muted'
+                }`}
+              >
+                Indicator: {turnSignalOn ? 'ON' : 'OFF'}
+              </button>
             </div>
             <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
               <div className="p-2 rounded-lg bg-cockpit-bg/70 border border-cockpit-border">

@@ -8,6 +8,7 @@ import {
   Bluetooth,
   ShieldCheck,
   Download,
+  Truck,
 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 
@@ -281,6 +282,64 @@ export const CompanionTab: React.FC = () => {
               Safety Score — proactive defensive braking carries{' '}
               <span className="text-cockpit-emerald font-semibold">+0 penalty</span>, while missed
               braking or sustained unheeded urgent hazards deduct points.
+            </div>
+          </div>
+
+          {/* Commercial Fleet View [SIMULATED] */}
+          <div className="cockpit-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-base font-semibold text-cockpit-text">
+                <Truck className="w-5 h-5 text-cockpit-cyan" />
+                <span>Commercial Fleet Safety View</span>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cockpit-amber/15 text-cockpit-amber font-mono text-[10px]">
+                [SIMULATED]
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-cockpit-muted border-b border-cockpit-border">
+                  <tr>
+                    <th className="py-2 pr-3">Vehicle</th>
+                    <th className="py-2 px-2">Score</th>
+                    <th className="py-2 px-2">Alerts</th>
+                    <th className="py-2 pl-2">Harsh / 100 km</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-cockpit-border/60 font-mono">
+                  {[
+                    {
+                      name: 'Your Swift Edge+ (Live Ego)',
+                      score,
+                      alerts: state.metrics.totalAlerts,
+                      harsh: '0.0 (Live)',
+                      live: true,
+                    },
+                    { name: 'Tour Dzire #104', score: 94, alerts: 1, harsh: '0.4 ↓', live: false },
+                    { name: 'Eeco Cargo #219', score: 88, alerts: 3, harsh: '1.2 ↓', live: false },
+                    { name: 'Super Carry #307', score: 79, alerts: 5, harsh: '2.1 ↑', live: false },
+                    { name: 'Tour H1 #412', score: 92, alerts: 1, harsh: '0.6 ↓', live: false },
+                    { name: 'Eeco Ambulance #501', score: 97, alerts: 0, harsh: '0.1 ↓', live: false },
+                    { name: 'Super Carry #618', score: 85, alerts: 2, harsh: '0.9 →', live: false },
+                  ].map((row) => (
+                    <tr
+                      key={row.name}
+                      className={row.live ? 'bg-cockpit-cyan/10 text-cockpit-cyan font-semibold' : 'text-cockpit-text'}
+                    >
+                      <td className="py-2 pr-3 font-sans">
+                        {row.name}{' '}
+                        {!row.live && (
+                          <span className="text-[10px] font-mono text-cockpit-muted">[SIM]</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-2 tabular-nums">{row.score}</td>
+                      <td className="py-2 px-2 tabular-nums">{row.alerts}</td>
+                      <td className="py-2 pl-2 tabular-nums">{row.harsh}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
