@@ -563,12 +563,12 @@ export function useDmsLoop({
           faceOffCenter = isFaceOffCenterOrCropped(spatial.faceBox);
         }
 
-        handDetected = spatial.handDetected;
-        handNearFace = spatial.handNearFace;
-        handNearEar = spatial.handNearEarRaw;
+        handDetected = spatial.handDetected && handScore >= 0.52;
+        handNearFace = spatial.handNearFace && handScore >= 0.52;
+        handNearEar = spatial.handNearEarRaw && handScore >= 0.58;
         handNearEye = spatial.handNearEyeRaw;
         eyeOverlapRatio = spatial.eyeOverlapRatio;
-        handInLowerFrame = spatial.handInLowerFrame;
+        handInLowerFrame = spatial.handInLowerFrame && handScore >= 0.58;
 
         mouthOccluded = mouthOccRef.current.update(
           spatial.handOverMouthRaw,

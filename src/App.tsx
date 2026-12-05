@@ -204,17 +204,24 @@ const EdgeCockpit: React.FC = () => {
       }
     }
     const localProfile = saved?.poseProfile ?? poseProfile;
-    const applied = applyPersonalPoseProfile(localProfile);
-    dispatch({
-      type: 'UPDATE_SETTINGS',
-      payload: {
-        leftEarBaseline: applied.leftEarBaseline,
-        rightEarBaseline: applied.rightEarBaseline,
-        opennessRatioThreshold: applied.opennessRatioThreshold,
-        marThreshold: applied.marThreshold,
-        spectaclesCompensation: localProfile.activeGlassesMode === 'withGlasses',
-      },
-    });
+    const activeEyes = localProfile.eyes[localProfile.activeGlassesMode];
+    const hasTrainedPose =
+      activeEyes?.derived?.leftEarBaseline !== undefined ||
+      activeEyes?.derived?.eyeClosedThreshold !== undefined ||
+      localProfile.mouth?.derived?.marThreshold !== undefined;
+    if (hasTrainedPose) {
+      const applied = applyPersonalPoseProfile(localProfile);
+      dispatch({
+        type: 'UPDATE_SETTINGS',
+        payload: {
+          leftEarBaseline: applied.leftEarBaseline,
+          rightEarBaseline: applied.rightEarBaseline,
+          opennessRatioThreshold: applied.opennessRatioThreshold,
+          marThreshold: applied.marThreshold,
+          spectaclesCompensation: localProfile.activeGlassesMode === 'withGlasses',
+        },
+      });
+    }
     window.setTimeout(() => {
       applyingRemoteSyncRef.current = false;
     }, 50);

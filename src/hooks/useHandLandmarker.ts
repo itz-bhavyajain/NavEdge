@@ -23,9 +23,9 @@ export function useHandLandmarker() {
           },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.38,
-          minHandPresenceConfidence: 0.38,
-          minTrackingConfidence: 0.38,
+          minHandDetectionConfidence: 0.58,
+          minHandPresenceConfidence: 0.58,
+          minTrackingConfidence: 0.55,
         });
       } catch {
         delegate = 'CPU';
@@ -36,9 +36,9 @@ export function useHandLandmarker() {
           },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.38,
-          minHandPresenceConfidence: 0.38,
-          minTrackingConfidence: 0.38,
+          minHandDetectionConfidence: 0.58,
+          minHandPresenceConfidence: 0.58,
+          minTrackingConfidence: 0.55,
         });
       }
 

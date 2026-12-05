@@ -300,7 +300,7 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
       handMoving: true,
       eyeClosed: true,
     });
-    const afterLeave = stepFrames(smClosed, 700, 2600, 100, {
+    const afterLeave = stepFrames(smClosed, 700, 3800, 100, {
       handNearEye: false,
       eyeClosed: true,
     });

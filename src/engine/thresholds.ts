@@ -16,8 +16,8 @@ export const BLINK_BLENDSHAPE_AGREEMENT = 0.35;
 
 export const EYE_CLOSURE_BASE_TIERS_SEC = {
   tier1Chime: 0.8,
-  tier2Voice: 1.4,
-  tier3Urgent: 2.2,
+  tier2Voice: 1.5,
+  tier3Urgent: 3.6,
 } as const;
 
 export const DISTRACTION_LIMITS_DEG = {
