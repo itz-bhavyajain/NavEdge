@@ -4,9 +4,10 @@ import { PreFlightCheck } from '../shell/PreFlightCheck';
 
 interface StartGateProps {
   onStart: () => void;
+  onStartGuidedDemo?: () => void;
 }
 
-export const StartGate: React.FC<StartGateProps> = ({ onStart }) => {
+export const StartGate: React.FC<StartGateProps> = ({ onStart, onStartGuidedDemo }) => {
   return (
     <div className="cockpit-card-active p-8 lg:p-12 max-w-3xl mx-auto my-8 text-center space-y-6">
       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cockpit-cyan/15 border border-cockpit-cyan/40 text-cockpit-cyan text-xs font-semibold uppercase tracking-wider">
@@ -54,7 +55,7 @@ export const StartGate: React.FC<StartGateProps> = ({ onStart }) => {
         </div>
       </div>
 
-      <div>
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           onClick={onStart}
@@ -63,6 +64,15 @@ export const StartGate: React.FC<StartGateProps> = ({ onStart }) => {
           <Play className="w-5 h-5 fill-current" />
           <span>START DEMO</span>
         </button>
+        {onStartGuidedDemo && (
+          <button
+            type="button"
+            onClick={onStartGuidedDemo}
+            className="inline-flex items-center gap-2 px-6 py-4 rounded-2xl bg-cockpit-bg border border-cockpit-cyan/50 text-cockpit-cyan font-semibold text-sm hover:bg-cockpit-cyan/15"
+          >
+            <span>Start Guided Demo (3 min)</span>
+          </button>
+        )}
       </div>
 
       <PreFlightCheck compact />

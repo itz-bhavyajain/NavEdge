@@ -20,6 +20,17 @@ function swBuildVersionPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), swBuildVersionPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom'],
+          'mediapipe-vendor': ['@mediapipe/tasks-vision', '@mediapipe/tasks-audio'],
+          'lucide-vendor': ['lucide-react'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     headers: {

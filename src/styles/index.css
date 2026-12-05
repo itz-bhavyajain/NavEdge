@@ -101,3 +101,20 @@ html.projector-mode body {
     animation-iteration-count: infinite !important;
   }
 }
+
+@media print {
+  header,
+  nav,
+  button {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .cockpit-card {
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+  }
+}

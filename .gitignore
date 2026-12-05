@@ -7,3 +7,5 @@ dist/
 Thumbs.db
 *.mp4
 tsconfig.tsbuildinfo
+test-results/
+playwright-report/

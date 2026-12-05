@@ -57,6 +57,7 @@ const DEFAULT_SETTINGS: EdgeSettings = {
   diagnosticsOpen: false,
   audioCoughEnabled: false,
   coughSensitivity: COUGH_THRESHOLDS.defaultSensitivity,
+  voiceLanguage: 'en-IN',
 };
 
 function loadSavedSettings(): EdgeSettings {

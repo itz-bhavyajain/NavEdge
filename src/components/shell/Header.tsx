@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck, ExternalLink, CheckCircle2, Monitor } from 'lucide-react';
+import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck, ExternalLink, CheckCircle2, Monitor, Play, Languages } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
+import { speechEngine } from '../../audio/speech';
 import { StatusPills } from './StatusPills';
 import type { DriverState } from '../../types/edge';
 
@@ -8,6 +9,7 @@ interface HeaderProps {
   onOpenPrivacy: () => void;
   routeMode: 'driver' | 'admin';
   syncedAt: number | null;
+  onStartGuidedDemo?: () => void;
 }
 
 function formatDuration(ms: number): string {
@@ -48,9 +50,22 @@ const STATE_STYLES: Record<
   },
 };
 
-export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, syncedAt }) => {
-  const { state } = useEdge();
+export const Header: React.FC<HeaderProps> = ({
+  onOpenPrivacy,
+  routeMode,
+  syncedAt,
+  onStartGuidedDemo,
+}) => {
+  const { state, dispatch } = useEdge();
   const [now, setNow] = useState(() => Date.now());
+  const voiceLang = state.settings.voiceLanguage ?? 'en-IN';
+  const hasHi = speechEngine.hasHindiVoice();
+
+  const toggleVoiceLang = () => {
+    const next = voiceLang === 'en-IN' ? 'hi-IN' : 'en-IN';
+    speechEngine.setLanguage(next);
+    dispatch({ type: 'UPDATE_SETTINGS', payload: { voiceLanguage: next } });
+  };
 
   const [offlineReady, setOfflineReady] = useState(false);
   const [projectorMode, setProjectorMode] = useState(false);
@@ -121,6 +136,33 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto">
+          {onStartGuidedDemo && (
+            <button
+              type="button"
+              onClick={onStartGuidedDemo}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cockpit-cyan/15 border border-cockpit-cyan/50 text-xs font-semibold text-cockpit-cyan hover:bg-cockpit-cyan/25"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Guided Demo</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleVoiceLang}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-medium ${
+              voiceLang === 'hi-IN'
+                ? 'bg-cockpit-amber/15 border-cockpit-amber/60 text-cockpit-amber'
+                : 'bg-cockpit-card border-cockpit-border text-cockpit-muted hover:text-cockpit-text'
+            }`}
+            title={
+              hasHi
+                ? 'Voice language: English (India) / Hindi'
+                : 'Hindi OS voice unavailable — falls back to English'
+            }
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>{voiceLang === 'hi-IN' ? 'HI' : 'EN'}</span>
+          </button>
           <button
             type="button"
             onClick={toggleProjector}

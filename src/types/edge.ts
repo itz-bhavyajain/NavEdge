@@ -66,6 +66,7 @@ export interface EdgeSettings {
   diagnosticsOpen: boolean;
   audioCoughEnabled: boolean;
   coughSensitivity: number;
+  voiceLanguage?: 'en-IN' | 'hi-IN';
 }
 
 export interface SuppressionBreakdown {

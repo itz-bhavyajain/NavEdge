@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Smartphone,
   Award,
@@ -9,11 +9,15 @@ import {
   ShieldCheck,
   Download,
   Truck,
+  Clock,
+  FileText,
+  Printer,
 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 
 export const CompanionTab: React.FC = () => {
   const { state } = useEdge();
+  const [tripEndedAt, setTripEndedAt] = useState<number | null>(null);
   const bench = state.benchmarkSummary;
   const score = Math.round(state.safetyScore);
   const verifiedHazards = state.mesh.hazards.filter((h) => h.status === 'VERIFIED');
@@ -282,6 +286,90 @@ export const CompanionTab: React.FC = () => {
               Safety Score — proactive defensive braking carries{' '}
               <span className="text-cockpit-emerald font-semibold">+0 penalty</span>, while missed
               braking or sustained unheeded urgent hazards deduct points.
+            </div>
+          </div>
+
+          {/* Unified Trip Timeline & End Trip Report */}
+          <div className="cockpit-card p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-base font-semibold text-cockpit-text">
+                <Clock className="w-5 h-5 text-cockpit-cyan" />
+                <span>Unified Trip Timeline ({state.eventLog.length})</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTripEndedAt(Date.now())}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cockpit-emerald/20 border border-cockpit-emerald/50 text-cockpit-emerald text-xs font-semibold hover:bg-cockpit-emerald/30"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>End Trip Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cockpit-bg border border-cockpit-border text-cockpit-muted hover:text-cockpit-text text-xs"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print / PDF</span>
+                </button>
+              </div>
+            </div>
+
+            {tripEndedAt !== null && (
+              <div className="p-4 rounded-xl bg-cockpit-bg border border-cockpit-cyan/50 space-y-2 text-xs">
+                <div className="font-bold text-cockpit-cyan text-sm">
+                  Trip Summary Report • Duration{' '}
+                  {Math.max(1, Math.round((tripEndedAt - state.sessionStartMs) / 1000))} s
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+                  <div>Score: {score}</div>
+                  <div>Alerts: {state.metrics.totalAlerts}</div>
+                  <div>Suppressed: {totalSuppressedAll}</div>
+                  <div>Def. Brakes: {state.road.defensiveBrakesCount} (+0)</div>
+                </div>
+                <ul className="list-disc pl-4 text-cockpit-muted space-y-0.5">
+                  <li>Proactive defensive braking preserved your Safety Score (+0 penalty).</li>
+                  <li>
+                    {state.metrics.suppressedFalseAlarms > 0
+                      ? `${state.metrics.suppressedFalseAlarms} natural blinks/shoulder checks were filtered cleanly.`
+                      : 'Keep eyes forward and maintain >= 2 s following distance.'}
+                  </li>
+                </ul>
+              </div>
+            )}
+
+            <div className="max-h-48 overflow-y-auto space-y-1.5 text-xs">
+              {state.eventLog.length === 0 ? (
+                <p className="text-cockpit-muted py-2">No trip events recorded yet.</p>
+              ) : (
+                state.eventLog.slice(0, 25).map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="px-2.5 py-1.5 rounded-lg bg-cockpit-bg/75 border border-cockpit-border flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] shrink-0 ${
+                          ev.module === 'DMS'
+                            ? 'bg-cockpit-cyan/15 text-cockpit-cyan'
+                            : ev.module === 'ROAD'
+                              ? 'bg-cockpit-amber/15 text-cockpit-amber'
+                              : ev.module === 'MESH'
+                                ? 'bg-cockpit-emerald/15 text-cockpit-emerald'
+                                : 'bg-white/10 text-cockpit-muted'
+                        }`}
+                      >
+                        {ev.module}
+                      </span>
+                      <span className="truncate text-cockpit-text font-medium">{ev.title}</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-cockpit-muted shrink-0">
+                      {new Date(ev.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { EdgeProvider, useEdge } from './state/EdgeContext';
 import { eventBus } from './state/eventBus';
 import {
@@ -45,11 +45,30 @@ import { AttentionBar } from './components/driver/AttentionBar';
 import { DriverVehicleBar } from './components/driver/DriverVehicleBar';
 import { PoseTrainingStudio } from './components/admin/PoseTrainingStudio';
 import { ModelLicenseCard } from './components/admin/ModelLicenseCard';
+import { PitchCheatSheet } from './components/admin/PitchCheatSheet';
 import { PreFlightCheck } from './components/shell/PreFlightCheck';
 import { TabErrorBoundary } from './components/shell/TabErrorBoundary';
-import { RoadVisionTab } from './components/road/RoadVisionTab';
-import { MeshTab } from './components/mesh/MeshTab';
-import { CompanionTab } from './components/companion/CompanionTab';
+import { GuidedDemoOverlay } from './components/shell/GuidedDemoOverlay';
+import { speechEngine } from './audio/speech';
+
+const RoadVisionTab = lazy(() =>
+  import('./components/road/RoadVisionTab').then((m) => ({ default: m.RoadVisionTab })),
+);
+const MeshTab = lazy(() =>
+  import('./components/mesh/MeshTab').then((m) => ({ default: m.MeshTab })),
+);
+const CompanionTab = lazy(() =>
+  import('./components/companion/CompanionTab').then((m) => ({ default: m.CompanionTab })),
+);
+
+const TabLoadingSkeleton: React.FC<{ label: string }> = ({ label }) => (
+  <div className="max-w-[1920px] mx-auto p-6">
+    <div className="cockpit-card p-8 text-center space-y-2 animate-pulse">
+      <div className="text-sm font-semibold text-cockpit-cyan">Loading {label}...</div>
+      <div className="text-xs text-cockpit-muted">100% local offline bundle</div>
+    </div>
+  </div>
+);
 import {
   computeAdaptiveSignalMode,
   flushQueuedPings,
@@ -72,6 +91,7 @@ const EdgeCockpit: React.FC = () => {
   const [routeMode, setRouteMode] = useState<'driver' | 'admin'>(detectRouteMode);
   const [activeTab, setActiveTab] = useState<AppTab>('dms');
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [guidedDemoOpen, setGuidedDemoOpen] = useState(false);
   const [demoStarted, setDemoStarted] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [testLadderTier, setTestLadderTier] = useState<AlertLevel | null>(null);
@@ -615,12 +635,20 @@ const EdgeCockpit: React.FC = () => {
     backupSignalRef.current.active = state.settings.backupMode;
   }, [state.settings.backupMode]);
 
+  useEffect(() => {
+    speechEngine.setLanguage(state.settings.voiceLanguage ?? 'en-IN');
+  }, [state.settings.voiceLanguage]);
+
   return (
     <UrgentFrame>
       <Header
         onOpenPrivacy={() => setPrivacyOpen(true)}
         routeMode={routeMode}
         syncedAt={syncedAt}
+        onStartGuidedDemo={() => {
+          if (!demoStarted) void handleStartDemo();
+          setGuidedDemoOpen(true);
+        }}
       />
       <TabBar activeTab={activeTab} onSelectTab={setActiveTab} />
       <PrivacyModal open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
@@ -629,9 +657,15 @@ const EdgeCockpit: React.FC = () => {
         {activeTab === 'dms' && (
           <TabErrorBoundary tabName="Cabin DMS">
             <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
-              {!demoStarted ? (
-              <StartGate onStart={handleStartDemo} />
-            ) : routeMode === 'driver' ? (
+                {!demoStarted ? (
+                <StartGate
+                  onStart={handleStartDemo}
+                  onStartGuidedDemo={() => {
+                    void handleStartDemo();
+                    setGuidedDemoOpen(true);
+                  }}
+                />
+              ) : routeMode === 'driver' ? (
               /* === MAIN DRIVER VIEW (/) — Clean Automotive OEM Cockpit === */
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-8 space-y-4">
@@ -718,6 +752,7 @@ const EdgeCockpit: React.FC = () => {
 
                   <PreFlightCheck />
                   <ModelLicenseCard />
+                  <PitchCheatSheet />
                   <EventLog />
                 </div>
               </div>
@@ -728,20 +763,32 @@ const EdgeCockpit: React.FC = () => {
 
         {activeTab === 'road' && (
           <TabErrorBoundary tabName="Road Vision">
-            <RoadVisionTab routeMode={routeMode} />
+            <Suspense fallback={<TabLoadingSkeleton label="Road Vision" />}>
+              <RoadVisionTab routeMode={routeMode} />
+            </Suspense>
           </TabErrorBoundary>
         )}
         {activeTab === 'mesh' && (
           <TabErrorBoundary tabName="V2V / V2I Mesh">
-            <MeshTab routeMode={routeMode} />
+            <Suspense fallback={<TabLoadingSkeleton label="V2V / V2I Mesh" />}>
+              <MeshTab routeMode={routeMode} />
+            </Suspense>
           </TabErrorBoundary>
         )}
         {activeTab === 'companion' && (
           <TabErrorBoundary tabName="Companion & Benchmarks">
-            <CompanionTab />
+            <Suspense fallback={<TabLoadingSkeleton label="Companion & Benchmarks" />}>
+              <CompanionTab />
+            </Suspense>
           </TabErrorBoundary>
         )}
       </main>
+      <GuidedDemoOverlay
+        active={guidedDemoOpen}
+        onClose={() => setGuidedDemoOpen(false)}
+        onSelectTab={setActiveTab}
+        onTriggerBackupScenario={(s) => triggerScenario(s, 3200)}
+      />
     </UrgentFrame>
   );
 };

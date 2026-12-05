@@ -1,9 +1,35 @@
 export type VoicePlaybackStatus = 'IDLE' | 'OK' | 'FAILED';
+export type VoiceLanguage = 'en-IN' | 'hi-IN';
+
+const HINDI_ALERT_MAP: Array<[RegExp, string]> = [
+  [/wake up.*pull over/i, 'सावधान! कृपया सुरक्षित जगह गाड़ी रोकें'],
+  [/eyes on the road/i, 'कृपया सड़क पर ध्यान दें'],
+  [/focus on the road/i, 'सड़क पर ध्यान केंद्रित करें'],
+  [/stop using your phone/i, 'गाड़ी चलाते समय फोन का उपयोग न करें'],
+  [/fatigue detected/i, 'थकान के संकेत मिले हैं, थोड़ा आराम करें'],
+  [/watch two-wheeler/i, 'सावधान! आगे दोपहिया वाहन आ रहा है'],
+  [/pedestrian ahead/i, 'सावधान! आगे पैदल यात्री है, ब्रेक लगाएं'],
+  [/brake! obstacle ahead/i, 'सावधान! आगे बाधा है, ब्रेक लगाएं'],
+  [/impact risk/i, 'टक्कर का खतरा! तुरंत ब्रेक लगाएं'],
+  [/lane drift/i, 'लेन से भटकाव! स्टीयरिंग संभालें'],
+  [/speed above/i, 'गति सीमा से अधिक है, कृपया धीमे चलें'],
+  [/waterlogging ahead/i, 'आगे जलभराव की चेतावनी है'],
+  [/stalled vehicle ahead/i, 'आगे खराब वाहन खड़ा है, सावधान रहें'],
+];
+
+function translateToHindi(text: string): string {
+  for (const [pattern, hi] of HINDI_ALERT_MAP) {
+    if (pattern.test(text)) return hi;
+  }
+  return text;
+}
 
 type StatusListener = (status: VoicePlaybackStatus, detail: string) => void;
 
 class SpeechEngine {
   private selectedVoice: SpeechSynthesisVoice | null = null;
+  private hindiVoice: SpeechSynthesisVoice | null = null;
+  private language: VoiceLanguage = 'en-IN';
   private initialized = false;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private speakDelayTimer: number | null = null;
@@ -24,10 +50,23 @@ class SpeechEngine {
       const enIn = voices.find((v) => v.lang.toLowerCase() === 'en-in');
       const enAny = voices.find((v) => v.lang.toLowerCase().startsWith('en'));
       this.selectedVoice = enIn ?? enAny ?? voices[0] ?? null;
+      this.hindiVoice =
+        voices.find((v) => v.lang.toLowerCase() === 'hi-in') ??
+        voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ??
+        null;
     };
 
     pickVoice();
     window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  }
+
+  setLanguage(lang: VoiceLanguage): void {
+    this.language = lang;
+  }
+
+  hasHindiVoice(): boolean {
+    this.init();
+    return this.hindiVoice !== null;
   }
 
   private setStatus(status: VoicePlaybackStatus, detail: string): void {
@@ -83,10 +122,15 @@ class SpeechEngine {
             window.speechSynthesis.resume();
           }
 
-          const utter = new SpeechSynthesisUtterance(text);
+          const useHindi = this.language === 'hi-IN' && this.hindiVoice !== null;
+          const spokenText = useHindi ? translateToHindi(text) : text;
+          const utter = new SpeechSynthesisUtterance(spokenText);
           this.activeUtterance = utter; // keep global ref so GC doesn't drop it
 
-          if (this.selectedVoice) {
+          if (useHindi && this.hindiVoice) {
+            utter.voice = this.hindiVoice;
+            utter.lang = 'hi-IN';
+          } else if (this.selectedVoice) {
             utter.voice = this.selectedVoice;
           }
           utter.rate = 0.95;

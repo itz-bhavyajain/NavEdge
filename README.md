@@ -96,3 +96,10 @@ npm run dev
 - **Camera blocked or unavailable:** Switch to **Demo Backup Mode** (`[B]` on Tab 1) or use the **Retry live camera** button once permissions are granted.
 - **No spoken voice alerts:** Some headless/VM OS setups lack TTS voices; `AlertEngine` automatically falls back to a distinct WebAudio chime.
 - **Models missing:** Run `npm run setup:models` with network access to download all 4 Apache-2.0 models into `public/models/`.
+
+### E2E Smoke Test (No Camera Required)
+```bash
+npm run build
+npm run test:e2e
+```
+Runs `e2e/smoke.spec.ts` against the production preview (`http://localhost:4173/admin`), enables Demo Backup Mode, triggers backup scenarios, switches across all 4 tabs, and asserts zero console errors.

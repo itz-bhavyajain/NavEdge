@@ -121,3 +121,11 @@
 - **Road Vision (`RoadVisionTab.tsx`):** Added `LANE_DRIFT` scenario, `Indicator: ON/OFF` toggle, and `[SIMULATED OBD/IMU]` overspeed & harsh-braking classification.
 - **Mesh & B2G (`MeshTab.tsx`):** Added hazard-type selector (`Stalled Vehicle`, `Waterlogging`, `Roadblock / Dug-up Lane`, `Queue Bottleneck`) with distinct colors/voice alerts and an anonymized corridor queue-density heatmap (`[SIMULATED / PROPOSED]`).
 - **Fleet View (`CompanionTab.tsx`):** Added `[SIMULATED]` Commercial Fleet Safety View with 7 Tour/Eeco/Super Carry/Swift vehicles where the ego vehicle is fed live from session metrics.
+
+## Phase 4 — Demo-Winning Upgrades
+- **Guided Demo / Judge Mode (`GuidedDemoOverlay.tsx`, `Header.tsx`, `StartGate.tsx`):** Added 5-step scripted tour with automatic tab switching and non-blocking captions, one-click **Judge Scenarios** drawer, and `?` / `F1` Keyboard Cheat Sheet overlay.
+- **Unified Trip Timeline & Report (`CompanionTab.tsx`, `index.css`):** Added time-ordered module/severity timeline and **End Trip Report** with summary metrics, tips, and `@media print` PDF/Print styling.
+- **Hindi Voice Option (`speech.ts`, `EdgeContext.tsx`, `Header.tsx`):** Added `Voice: EN / HI` toggle (`hi-IN` voice + Hindi alert translations when available on OS, automatic fallback to English).
+- **Performance (`vite.config.ts`, `App.tsx`):** Lazy-loaded `RoadVisionTab`, `MeshTab`, and `CompanionTab` with `React.lazy` + `Suspense` skeletons and split `react-vendor`, `mediapipe-vendor`, and `lucide-vendor` via `manualChunks`.
+- **Pitch Cheat-Sheet (`PitchCheatSheet.tsx`):** Added slide-to-live mapping card in `/admin`.
+- **Playwright E2E (`playwright.config.ts`, `e2e/smoke.spec.ts`):** Added `npm run test:e2e` camera-free smoke test against `vite preview`.
