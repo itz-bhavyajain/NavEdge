@@ -9,3 +9,4 @@ Thumbs.db
 tsconfig.tsbuildinfo
 test-results/
 playwright-report/
+*.zip
