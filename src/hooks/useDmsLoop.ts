@@ -45,29 +45,6 @@ import {
   type PersonalPoseProfile,
   type PoseFeatureVector,
 } from '../vision/poseProfile';
-import {
-  createDefaultVisionQuality,
-  LandmarkStabilityTracker,
-  sampleFrameAndRegionQuality,
-  type VisionQualityReport,
-} from '../vision/imageQuality';
-import {
-  computeEnhancementParams,
-  EnhancementHysteresis,
-  renderEnhancedOffscreenFrame,
-} from '../vision/lowLightEnhance';
-import { renderStressDegradedFrame } from '../vision/lightingStress';
-import { DegradationLadder, type MonitoringLevel } from '../engine/degradationLadder';
-import {
-  AdaptiveEarBaseline,
-  deriveEyewearType,
-  loadConditionProfiles,
-  makeConditionKey,
-  saveConditionProfiles,
-  selectConditionProfile,
-  type ConditionKey,
-  type ConditionProfileStore,
-} from '../vision/conditionProfiles';
 
 export interface PerformanceProfile {
   faceMs: number;
@@ -75,7 +52,6 @@ export interface PerformanceProfile {
   audioMs: number;
   overlayMs: number;
   glareMs: number;
-  enhanceMs: number;
   reactSyncMs: number;
   totalFrameMs: number;
   realFps: number;
@@ -134,19 +110,6 @@ export interface LiveTelemetrySnapshot {
   voiceStartLatencyMs: number | null;
   perf: PerformanceProfile;
   trace: AlertDecisionTrace;
-  visionQuality: VisionQualityReport;
-  monitoringLevel: MonitoringLevel;
-  enhancementActive: boolean;
-  activeConditionKey: ConditionKey;
-  needsConditionCalibration: boolean;
-  adaptiveEarBaseline: number;
-  poorQualityBanner: string | null;
-  stressStats: {
-    faceFoundRate: number;
-    meanEarNoise: number;
-    blendshapeAgreement: number;
-    avgLatencyMs: number;
-  };
 }
 
 export interface BackupSignalInput {
@@ -194,7 +157,6 @@ const EMPTY_PERF: PerformanceProfile = {
   audioMs: 0,
   overlayMs: 0,
   glareMs: 0,
-  enhanceMs: 0,
   reactSyncMs: 0,
   totalFrameMs: 0,
   realFps: 0,
@@ -253,19 +215,6 @@ const INITIAL_TELEMETRY: LiveTelemetrySnapshot = {
   voiceStartLatencyMs: null,
   perf: EMPTY_PERF,
   trace: EMPTY_TRACE,
-  visionQuality: createDefaultVisionQuality(),
-  monitoringLevel: 'FULL',
-  enhancementActive: false,
-  activeConditionKey: 'BRIGHT__NONE',
-  needsConditionCalibration: false,
-  adaptiveEarBaseline: 0.28,
-  poorQualityBanner: null,
-  stressStats: {
-    faceFoundRate: 100,
-    meanEarNoise: 0,
-    blendshapeAgreement: 100,
-    avgLatencyMs: 0,
-  },
 };
 
 interface UseDmsLoopParams {
@@ -278,7 +227,6 @@ interface UseDmsLoopParams {
   coughActiveNow: boolean;
   audioLatencyMs: number;
   poseProfile?: PersonalPoseProfile;
-  onDarkModeChange?: (isDark: boolean) => void;
   onBenchmarkSample?: (sample: {
     timestampMs: number;
     ear: number;
@@ -306,7 +254,6 @@ export function useDmsLoop({
   coughActiveNow,
   audioLatencyMs,
   poseProfile,
-  onDarkModeChange,
   onBenchmarkSample,
 }: UseDmsLoopParams) {
   const { state, dispatch } = useEdge();
@@ -433,25 +380,6 @@ export function useDmsLoop({
     setPoseCalibrating(true);
   }, []);
 
-  const onDarkModeChangeRef = useRef(onDarkModeChange);
-  onDarkModeChangeRef.current = onDarkModeChange;
-  const stabilityRef = useRef(new LandmarkStabilityTracker());
-  const enhanceHystRef = useRef(new EnhancementHysteresis(2000));
-  const degradationRef = useRef(new DegradationLadder(1200));
-  const adaptiveBaseRef = useRef(new AdaptiveEarBaseline(state.settings.leftEarBaseline));
-  const conditionStoreRef = useRef<ConditionProfileStore>(loadConditionProfiles());
-  const activeConditionKeyRef = useRef<ConditionKey>('BRIGHT__NONE');
-  const needsCondCalRef = useRef<boolean>(false);
-  const visionQualityRef = useRef<VisionQualityReport>(createDefaultVisionQuality());
-  const lastQualityMsRef = useRef<number>(-Infinity);
-  const lastEnhanceMsRef = useRef<number>(0);
-  const lastLandmarksRef = useRef<Point2D[]>([]);
-  const faceLostStartMsRef = useRef<number | null>(null);
-  const poorBannerRef = useRef<string | null>(null);
-  const stressFaceWindowRef = useRef<number[]>([]);
-  const stressAgreeWindowRef = useRef<number[]>([]);
-  const stressEarJitterRef = useRef<number[]>([]);
-  const prevRawEarForStressRef = useRef<number | null>(null);
   const onBenchmarkSampleRef = useRef(onBenchmarkSample);
   onBenchmarkSampleRef.current = onBenchmarkSample;
 
@@ -577,68 +505,8 @@ export function useDmsLoop({
         if (video.currentTime === lastVideoTime) return;
         lastVideoTime = video.currentTime;
 
-        const srcW = video.videoWidth || 640;
-        const srcH = video.videoHeight || 480;
-
-        // Part 5: Software Lighting Stress Test degradation (in-RAM offscreen canvas)
-        const stressCanvas = renderStressDegradedFrame(
-          video,
-          srcW,
-          srcH,
-          {
-            mode: settings.lightingStressMode ?? 'NORMAL',
-            eyewearGlareOverlay: Boolean(settings.lightingStressGlare),
-            seed: 1337 + (framesProcessed % 97),
-          },
-          nowMs,
-        );
-        const rawInputSource: HTMLVideoElement | HTMLCanvasElement = stressCanvas ?? video;
-
-        // Part 1: Image Quality Monitor every ~200 ms
-        if (nowMs - lastQualityMsRef.current >= 200) {
-          lastQualityMsRef.current = nowMs;
-          const stab = stabilityRef.current.update(
-            prevRawEarForStressRef.current ?? 0.28,
-            0.05,
-            lastLandmarksRef.current.length > 0,
-          );
-          visionQualityRef.current = sampleFrameAndRegionQuality(
-            rawInputSource,
-            lastLandmarksRef.current,
-            stab,
-            lastLandmarksRef.current.length > 0 ? 1 : 0.3,
-            lastGlareDetectedRef.current,
-          );
-          onDarkModeChangeRef.current?.(visionQualityRef.current.lightLevel === 'DARK');
-        }
-
-        // Part 2: Adaptive Low-Light Enhancement (offscreen canvas, >= 2 s hysteresis)
-        const vq = visionQualityRef.current;
-        const enhMode = settings.enhancementMode ?? 'auto';
-        const enhParams = computeEnhancementParams(
-          vq.lightLevel,
-          vq.frameStats.meanLuminance,
-          vq.frameStats.contrast,
-          enhMode,
-        );
-        const enhActive = enhanceHystRef.current.update(enhParams.active, nowMs, enhMode);
-        let modelInput: HTMLVideoElement | HTMLCanvasElement = rawInputSource;
-        if (enhActive) {
-          const et0 = performance.now();
-          const enhanced = renderEnhancedOffscreenFrame(
-            rawInputSource,
-            rawInputSource instanceof HTMLVideoElement ? srcW : rawInputSource.width,
-            rawInputSource instanceof HTMLVideoElement ? srcH : rawInputSource.height,
-            { ...enhParams, active: true },
-          );
-          lastEnhanceMsRef.current = performance.now() - et0;
-          if (enhanced) modelInput = enhanced;
-        } else {
-          lastEnhanceMsRef.current = 0;
-        }
-
         const t0 = performance.now();
-        const result = landmarker.detectForVideo(modelInput, t0);
+        const result = landmarker.detectForVideo(video, t0);
         const t1 = performance.now();
         inferenceLatencyMs = t1 - t0;
 
@@ -651,7 +519,6 @@ export function useDmsLoop({
             : 16 / 9;
 
         const faceLandmarks = result.faceLandmarks?.[0];
-        lastLandmarksRef.current = faceLandmarks ? (faceLandmarks as Point2D[]) : [];
         const mouthDisturbed = mouthDisturbRef.current.update(faceLandmarks ?? null);
 
         // Adaptive HandLandmarker schedule:
@@ -668,7 +535,7 @@ export function useDmsLoop({
         let rawHandScore = 0;
         if (runHandThisFrame) {
           const ht0 = performance.now();
-          const handRes = handLandmarker.detectForVideo(modelInput, ht0);
+          const handRes = handLandmarker.detectForVideo(video, ht0);
           lastHandLatencyMsRef.current = performance.now() - ht0;
           rawHands = (handRes.landmarks ?? []) as Point2D[][];
           const scores = (handRes.handedness ?? []).map((h) => h[0]?.score ?? 0);
@@ -865,25 +732,6 @@ export function useDmsLoop({
                 Math.max(0.45, Math.min(0.78, closedRatio + 0.4 * (1 - closedRatio))).toFixed(2),
               );
 
-              const condKey = makeConditionKey(
-                visionQualityRef.current.lightLevel,
-                deriveEyewearType(settings.spectaclesCompensation, sunglassesDetected),
-              );
-              conditionStoreRef.current[condKey] = {
-                key: condKey,
-                leftEarBaseline: Number(openL.toFixed(3)),
-                rightEarBaseline: Number(openR.toFixed(3)),
-                opennessRatioThreshold: ratioThresh,
-                marThreshold: settings.marThreshold,
-                neutralYawDeg: neutralPoseRef.current.yaw,
-                neutralPitchDeg: neutralPoseRef.current.pitch,
-                neutralRollDeg: neutralPoseRef.current.roll,
-                updatedAt: Date.now(),
-              };
-              saveConditionProfiles(conditionStoreRef.current);
-              adaptiveBaseRef.current.setCalibratedBaseline(openAvg);
-              needsCondCalRef.current = false;
-
               dispatch({
                 type: 'UPDATE_SETTINGS',
                 payload: {
@@ -1002,115 +850,6 @@ export function useDmsLoop({
 
       const yawnRes = yawnRef.current.update(faceDetected && mouthOpen, nowMs);
 
-      // Part 3 & 4: Degradation Ladder, Condition Profile switching, and Slow Baseline Adaptation
-      if (faceDetected) {
-        faceLostStartMsRef.current = null;
-        if (prevRawEarForStressRef.current !== null) {
-          stressEarJitterRef.current.push(Math.abs(rawLeftEar - prevRawEarForStressRef.current));
-          if (stressEarJitterRef.current.length > 40) stressEarJitterRef.current.shift();
-        }
-        prevRawEarForStressRef.current = rawLeftEar;
-      } else if (faceLostStartMsRef.current === null) {
-        faceLostStartMsRef.current = nowMs;
-      }
-      const faceLostDurationSec =
-        faceLostStartMsRef.current !== null ? (nowMs - faceLostStartMsRef.current) / 1000 : 0;
-
-      const vqNow = visionQualityRef.current;
-      const condKey = makeConditionKey(
-        vqNow.lightLevel,
-        deriveEyewearType(settings.spectaclesCompensation, sunglassesDetected),
-      );
-      if (condKey !== activeConditionKeyRef.current) {
-        activeConditionKeyRef.current = condKey;
-        const sel = selectConditionProfile(conditionStoreRef.current, condKey);
-        needsCondCalRef.current = sel.needsCalibrationPrompt;
-        if (sel.profile) {
-          adaptiveBaseRef.current.setCalibratedBaseline(
-            (sel.profile.leftEarBaseline + sel.profile.rightEarBaseline) / 2,
-          );
-          dispatch({
-            type: 'UPDATE_SETTINGS',
-            payload: {
-              leftEarBaseline: sel.profile.leftEarBaseline,
-              rightEarBaseline: sel.profile.rightEarBaseline,
-              opennessRatioThreshold: sel.profile.opennessRatioThreshold,
-              marThreshold: sel.profile.marThreshold,
-            },
-          });
-        }
-      }
-
-      const earClosedCue = opennessRatio < settings.opennessRatioThreshold;
-      const blendClosedCue = blinkBlendshape > 0.35;
-      const eyeCueDisagreement = faceDetected && earClosedCue !== blendClosedCue;
-      stressFaceWindowRef.current.push(faceDetected ? 1 : 0);
-      if (stressFaceWindowRef.current.length > 60) stressFaceWindowRef.current.shift();
-      if (faceDetected) {
-        stressAgreeWindowRef.current.push(eyeCueDisagreement ? 0 : 1);
-        if (stressAgreeWindowRef.current.length > 60) stressAgreeWindowRef.current.shift();
-      }
-
-      const degradation = degradationRef.current.update({
-        nowMs,
-        faceDetected,
-        faceLostDurationSec,
-        qualityLabel: vqNow.qualityLabel,
-        eyeRegionQuality: vqNow.eyeRegionQuality,
-        mouthRegionQuality: vqNow.mouthRegionQuality,
-        landmarkStability: vqNow.landmarkStability,
-        glareOnLenses: glareDetected || vqNow.glareOnLenses,
-        eyeCueDisagreement,
-      });
-
-      if (degradation.transitioned) {
-        dispatch({
-          type: 'PUSH_EVENT',
-          payload: {
-            module: 'DMS',
-            severity: 'INFO',
-            title: `Monitoring level: ${degradation.level}`,
-            detail: `Vision quality ${vqNow.qualityLabel} (${vqNow.reason})`,
-            latencyMs: null,
-            suppressedByFilter: false,
-          },
-        });
-      }
-
-      if (degradation.firePoorQualityAdvisory && degradation.advisoryMessage) {
-        poorBannerRef.current = degradation.advisoryMessage;
-        AlertEngine.triggerAlert('CHIME', degradation.advisoryMessage, false, settings.masterVolume);
-        dispatch({
-          type: 'PUSH_EVENT',
-          payload: {
-            module: 'DMS',
-            severity: 'INFO',
-            title: degradation.advisoryMessage,
-            detail: 'Poor image quality >= 10 s (3 min advisory cooldown)',
-            latencyMs: null,
-            suppressedByFilter: false,
-          },
-        });
-      } else if (vqNow.qualityLabel !== 'Poor') {
-        poorBannerRef.current = null;
-      }
-
-      // Slow baseline adaptation while eyes are confidently open (freezes during suspected drowsiness/yawn)
-      const confidentlyOpen =
-        faceDetected && !eyeClosed && blinkBlendshape < 0.2 && !yawnRes.isYawning && !handNearFace;
-      const freezeAdapt =
-        eyeClosed || yawnRes.isYawning || handNearFace || prevDriverState !== 'ALERT';
-      adaptiveBaseRef.current.update({
-        nowMs,
-        rawEar: (rawLeftEar + rawRightEar) / 2,
-        confidentlyOpen,
-        freezeAdaptation: freezeAdapt,
-      });
-
-      const yawnWithEnoughCues = degradation.requireTwoYawnCues
-        ? yawnRes.yawnTriggered && (mar > settings.marThreshold || relPose.pitch < -2 || mouthOccluded)
-        : yawnRes.yawnTriggered;
-
       const coughActive = Boolean(
         coughActiveRef.current || (isBackup && backupSignalRef.current?.coughActive),
       );
@@ -1129,7 +868,7 @@ export function useDmsLoop({
       const smOut = smRef.current.update({
         timestampMs: nowMs,
         faceDetected,
-        eyeClosed: degradation.requireBothEyeCues ? earClosedCue && blendClosedCue : eyeClosed,
+        eyeClosed,
         opennessRatio,
         yawDeg: relPose.yaw,
         pitchDeg: relPose.pitch,
@@ -1138,7 +877,7 @@ export function useDmsLoop({
         jawOpen,
         mar,
         yawnDetecting: yawnRes.isDetecting,
-        yawnTriggered: yawnWithEnoughCues,
+        yawnTriggered: yawnRes.yawnTriggered,
         yawnRejectedAsTalking: yawnRes.rejectedAsTalking,
         microsleepHoldSec: settings.microsleepHoldSec,
         distractionSensitivity: settings.distractionSensitivity,
@@ -1157,10 +896,6 @@ export function useDmsLoop({
         eyeOverlapRatio,
         handInLowerFrame,
         coughActive,
-        eyeHoldMultiplier: degradation.eyeHoldMultiplier,
-        allowEyeUrgent: degradation.allowEyeUrgent,
-        allowEyeAlerts: degradation.allowEyeAlerts,
-        allowYawnAlerts: degradation.allowYawnAlerts,
       });
 
       const ovStart = performance.now();
@@ -1309,7 +1044,6 @@ export function useDmsLoop({
           { name: 'hand model', ms: lastHandLatencyMsRef.current },
           { name: 'overlay', ms: overlayMs },
           { name: 'glare check', ms: lastGlareMsRef.current },
-          { name: 'enhance', ms: lastEnhanceMsRef.current },
         ];
         const maxStage = costs.reduce((a, b) => (b.ms > a.ms ? b : a), costs[0]!);
         const bottleneckVerdict = isBackup
@@ -1374,51 +1108,12 @@ export function useDmsLoop({
             audioMs: audioLatencyRef.current,
             overlayMs: Number(overlayMs.toFixed(1)),
             glareMs: Number(lastGlareMsRef.current.toFixed(1)),
-            enhanceMs: Number(lastEnhanceMsRef.current.toFixed(1)),
             reactSyncMs: Number(lastReactSyncMsRef.current.toFixed(1)),
             totalFrameMs: Number(totalFrameMs.toFixed(1)),
             realFps: fps,
             bottleneckVerdict,
           },
           trace: smOut.trace,
-          visionQuality: visionQualityRef.current,
-          monitoringLevel: degradation.level,
-          enhancementActive: enhanceHystRef.current.isActive(),
-          activeConditionKey: activeConditionKeyRef.current,
-          needsConditionCalibration: needsCondCalRef.current,
-          adaptiveEarBaseline: adaptiveBaseRef.current.getBaseline(),
-          poorQualityBanner:
-            degradation.level === 'UNAVAILABLE'
-              ? 'Driver monitoring limited — improve lighting'
-              : poorBannerRef.current,
-          stressStats: {
-            faceFoundRate:
-              stressFaceWindowRef.current.length > 0
-                ? Math.round(
-                    (stressFaceWindowRef.current.reduce((a, b) => a + b, 0) /
-                      stressFaceWindowRef.current.length) *
-                      100,
-                  )
-                : 100,
-            meanEarNoise:
-              stressEarJitterRef.current.length > 0
-                ? Number(
-                    (
-                      stressEarJitterRef.current.reduce((a, b) => a + b, 0) /
-                      stressEarJitterRef.current.length
-                    ).toFixed(4),
-                  )
-                : 0,
-            blendshapeAgreement:
-              stressAgreeWindowRef.current.length > 0
-                ? Math.round(
-                    (stressAgreeWindowRef.current.reduce((a, b) => a + b, 0) /
-                      stressAgreeWindowRef.current.length) *
-                      100,
-                  )
-                : 100,
-            avgLatencyMs: Number(avgLat.toFixed(1)),
-          },
         });
 
         dispatch({

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Cpu, Sun, Eye } from 'lucide-react';
+import { ShieldCheck, Cpu } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import type { LiveTelemetrySnapshot, BackupSignalInput } from '../../hooks/useDmsLoop';
 import type { ModelLoadStage } from '../../hooks/useFaceLandmarker';
@@ -23,28 +23,13 @@ export const DriverCameraStage: React.FC<DriverCameraStageProps> = ({
   modelProgress,
   backupSignalRef,
 }) => {
-  const { state, dispatch } = useEdge();
+  const { state } = useEdge();
   const isBackup = state.settings.backupMode;
-  const vq = hud.visionQuality;
-  const fillLightOn = Boolean(state.settings.screenFillLight);
-
-  const vqColor =
-    vq.qualityLabel === 'Good'
-      ? 'border-cockpit-emerald/50 text-cockpit-emerald'
-      : vq.qualityLabel === 'Fair'
-        ? 'border-cockpit-amber/60 text-cockpit-amber'
-        : 'border-cockpit-coral/70 text-cockpit-coral';
 
   return (
-    <div
-      className={`relative aspect-video w-full rounded-[16px] overflow-hidden bg-cockpit-card transition-all ${
-        fillLightOn
-          ? 'ring-[14px] ring-amber-50/95 border-4 border-white shadow-[0_0_55px_rgba(255,248,230,0.65)]'
-          : 'border border-cockpit-cyan/50 shadow-cyan-glow'
-      }`}
-    >
+    <div className="relative aspect-video w-full rounded-[16px] overflow-hidden bg-cockpit-card border border-cockpit-cyan/50 shadow-cyan-glow">
       {/* Subtle status pill (no FPS / latency debug numbers) */}
-      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
+      <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-cockpit-bg/80 backdrop-blur-md border border-cockpit-cyan/40 text-cockpit-cyan">
           <Cpu className="w-3.5 h-3.5" />
           <span>{isBackup ? 'DEMO BACKUP' : 'LIVE AI • ON-DEVICE'}</span>
@@ -53,49 +38,7 @@ export const DriverCameraStage: React.FC<DriverCameraStageProps> = ({
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>RAM-ONLY</span>
         </span>
-        <span
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-cockpit-bg/85 backdrop-blur-md border ${vqColor}`}
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>
-            Vision quality: {vq.qualityLabel} · {vq.reason}
-          </span>
-        </span>
-        {hud.monitoringLevel !== 'FULL' && (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-cockpit-amber/20 border border-cockpit-amber text-cockpit-amber">
-            Level: {hud.monitoringLevel}
-          </span>
-        )}
       </div>
-
-      {/* [DEMO AID] Screen fill-light toggle */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            dispatch({
-              type: 'UPDATE_SETTINGS',
-              payload: { screenFillLight: !fillLightOn },
-            })
-          }
-          title="Soft bright border to illuminate face in a dark room during demos"
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium backdrop-blur-md border transition-colors ${
-            fillLightOn
-              ? 'bg-amber-100/90 border-white text-slate-900'
-              : 'bg-cockpit-bg/80 border-cockpit-border text-cockpit-muted hover:text-white'
-          }`}
-        >
-          <Sun className="w-3.5 h-3.5" />
-          <span>Fill-light [DEMO AID]</span>
-        </button>
-      </div>
-
-      {/* Poor quality / IR recommendation banner */}
-      {!isBackup && hud.poorQualityBanner && (
-        <div className="absolute bottom-12 left-3 right-3 z-20 px-3.5 py-2 rounded-xl bg-cockpit-bg/90 border border-cockpit-amber text-amber-200 text-xs font-semibold backdrop-blur-md shadow-lg">
-          {hud.poorQualityBanner}
-        </div>
-      )}
 
       {/* Tinted Sunglasses Warning */}
       {!isBackup && hud.faceDetected && hud.sunglassesDetected && (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, Moon, Bot, RefreshCw, AlertTriangle, Sun } from 'lucide-react';
+import { Eye, Moon, Bot, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import type { LiveTelemetrySnapshot, BackupSignalInput } from '../../hooks/useDmsLoop';
 import type { ModelLoadStage } from '../../hooks/useFaceLandmarker';
@@ -44,24 +44,9 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   const { state, dispatch } = useEdge();
   const { settings } = state;
   const isBackup = settings.backupMode;
-  const vq = hud.visionQuality;
-  const fillLightOn = Boolean(settings.screenFillLight);
-
-  const vqColor =
-    vq.qualityLabel === 'Good'
-      ? 'border-cockpit-emerald/50 text-cockpit-emerald'
-      : vq.qualityLabel === 'Fair'
-        ? 'border-cockpit-amber/60 text-cockpit-amber'
-        : 'border-cockpit-coral/70 text-cockpit-coral';
 
   return (
-    <div
-      className={`relative aspect-video w-full rounded-[16px] overflow-hidden bg-cockpit-card transition-all ${
-        fillLightOn
-          ? 'ring-[14px] ring-amber-50/95 border-4 border-white shadow-[0_0_55px_rgba(255,248,230,0.65)]'
-          : 'border border-cockpit-cyan/50 shadow-cyan-glow'
-      }`}
-    >
+    <div className="relative aspect-video w-full rounded-[16px] overflow-hidden bg-cockpit-card border border-cockpit-cyan/50 shadow-cyan-glow">
       {/* Top-Left Pill Toggles */}
       <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
         <button
@@ -119,51 +104,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           <Bot className="w-3.5 h-3.5" />
           <span>Demo Backup Mode</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            dispatch({
-              type: 'UPDATE_SETTINGS',
-              payload: { screenFillLight: !fillLightOn },
-            })
-          }
-          title="Soft bright border to illuminate face in a dark room during demos"
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium backdrop-blur-md border transition-colors ${
-            fillLightOn
-              ? 'bg-amber-100/90 border-white text-slate-900'
-              : 'bg-cockpit-bg/75 border-cockpit-border text-cockpit-muted'
-          }`}
-        >
-          <Sun className="w-3.5 h-3.5" />
-          <span>Fill-light [DEMO AID]</span>
-        </button>
-
-        <span
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cockpit-bg/85 backdrop-blur-md border ${vqColor}`}
-        >
-          <span>
-            Vision quality: {vq.qualityLabel} · {vq.reason}
-          </span>
-        </span>
-
-        <span className="px-2 py-1 rounded-full text-[11px] font-mono bg-cockpit-bg/85 border border-cockpit-border text-cockpit-cyan">
-          {hud.monitoringLevel}
-        </span>
-
-        {hud.needsConditionCalibration && (
-          <span className="px-2 py-1 rounded-full text-[11px] font-mono bg-cockpit-amber/20 border border-cockpit-amber text-cockpit-amber">
-            Calibrate for {hud.activeConditionKey.replace('__', ' + ')}
-          </span>
-        )}
       </div>
-
-      {/* Poor quality / IR recommendation banner */}
-      {!isBackup && hud.poorQualityBanner && (
-        <div className="absolute bottom-14 left-3 right-3 z-20 px-3.5 py-2 rounded-xl bg-cockpit-bg/90 border border-cockpit-amber text-amber-200 text-xs font-semibold backdrop-blur-md shadow-lg">
-          {hud.poorQualityBanner}
-        </div>
-      )}
 
       {/* Night/IR Production Badge */}
       {settings.nightIrSim && (

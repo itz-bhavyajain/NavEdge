@@ -1,6 +1,5 @@
 import React from 'react';
 import { Presentation } from 'lucide-react';
-import { loadRobustnessMatrix } from '../../engine/robustnessMatrix';
 
 const PITCH_ITEMS = [
   {
@@ -42,23 +41,6 @@ const PITCH_ITEMS = [
 ];
 
 export const PitchCheatSheet: React.FC = () => {
-  const matrix = loadRobustnessMatrix();
-  const matrixCount = Object.keys(matrix.cells).length;
-  const darkAnswer =
-    matrixCount > 0
-      ? `Software adaptive gamma/contrast + per-condition calibration + confidence-gated degradation prevent false alerts in dim light (${matrix.weakestSummary}). Production uses 940 nm cabin IR [PROPOSED — validate in pilot].`
-      : 'Software adaptive lift + glare down-weighting + confidence-gated degradation prevent false alerts in dim cabins (run Robustness Matrix in /admin to populate live device numbers). Production uses 940 nm cabin IR [PROPOSED — validate in pilot].';
-
-  const items = [
-    ...PITCH_ITEMS,
-    {
-      claim: 'Dark Cabins (Dawn/Dusk) & Spectacles',
-      where: 'Diagnostics [D] Vision Quality + Robustness Matrix + Why 940 nm IR Card',
-      say: darkAnswer,
-      tag: 'LIVE + PROPOSED',
-    },
-  ];
-
   return (
     <div className="cockpit-card p-4 space-y-3 text-xs">
       <div className="flex items-center gap-2 text-sm font-semibold text-cockpit-text">
@@ -66,7 +48,7 @@ export const PitchCheatSheet: React.FC = () => {
         <span>Pitch Cheat-Sheet (Slide-to-Live Mapping)</span>
       </div>
       <div className="space-y-2">
-        {items.map((item) => (
+        {PITCH_ITEMS.map((item) => (
           <div
             key={item.claim}
             className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border space-y-1"

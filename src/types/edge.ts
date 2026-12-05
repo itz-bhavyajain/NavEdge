@@ -1,6 +1,3 @@
-import type { EnhancementMode } from '../vision/lowLightEnhance';
-import type { LightingStressMode } from '../vision/lightingStress';
-
 export type EdgeModule = 'DMS' | 'ROAD' | 'MESH' | 'APP' | 'SYSTEM';
 
 export type EventSeverity = 'INFO' | 'CHIME' | 'VOICE' | 'URGENT' | 'SUPPRESSED';
@@ -70,10 +67,6 @@ export interface EdgeSettings {
   audioCoughEnabled: boolean;
   coughSensitivity: number;
   voiceLanguage?: 'en-IN' | 'hi-IN';
-  enhancementMode?: EnhancementMode;
-  screenFillLight?: boolean;
-  lightingStressMode?: LightingStressMode;
-  lightingStressGlare?: boolean;
 }
 
 export interface SuppressionBreakdown {

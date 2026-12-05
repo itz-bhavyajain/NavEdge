@@ -46,8 +46,6 @@ import { DriverVehicleBar } from './components/driver/DriverVehicleBar';
 import { PoseTrainingStudio } from './components/admin/PoseTrainingStudio';
 import { ModelLicenseCard } from './components/admin/ModelLicenseCard';
 import { PitchCheatSheet } from './components/admin/PitchCheatSheet';
-import { RobustnessMatrixPanel } from './components/admin/RobustnessMatrixPanel';
-import { WhyIrCard } from './components/admin/WhyIrCard';
 import { PreFlightCheck } from './components/shell/PreFlightCheck';
 import { TabErrorBoundary } from './components/shell/TabErrorBoundary';
 import { GuidedDemoOverlay } from './components/shell/GuidedDemoOverlay';
@@ -135,14 +133,7 @@ const EdgeCockpit: React.FC = () => {
     });
   }, [dispatch]);
 
-  const {
-    videoRef,
-    errorMessage: cameraError,
-    capabilitiesReport,
-    startCamera,
-    reattachStream,
-    updateDarkFrameRate,
-  } = useCamera(handleCameraStreamEnded);
+  const { videoRef, errorMessage: cameraError, startCamera, reattachStream } = useCamera(handleCameraStreamEnded);
 
   useEffect(() => {
     reattachStream();
@@ -457,7 +448,6 @@ const EdgeCockpit: React.FC = () => {
     coughActiveNow: coughStatus.coughActiveNow,
     audioLatencyMs: coughStatus.audioLatencyMs,
     poseProfile,
-    onDarkModeChange: updateDarkFrameRate,
     onBenchmarkSample: handleBenchmarkSample,
   });
 
@@ -718,16 +708,8 @@ const EdgeCockpit: React.FC = () => {
                   />
 
                   <AlertBanner />
-                  <DiagnosticsPanel
-                    hud={hud}
-                    samplesRef={sparklineRef}
-                    cameraCapabilities={capabilitiesReport}
-                  />
+                  <DiagnosticsPanel hud={hud} samplesRef={sparklineRef} />
                   <Sparklines samplesRef={sparklineRef} />
-                  <RobustnessMatrixPanel
-                    hud={hud}
-                    activeAlertTimestamp={state.activeCabinAlert?.timestamp ?? null}
-                  />
                 </div>
 
                 <div className="lg:col-span-4 space-y-4">
@@ -773,7 +755,6 @@ const EdgeCockpit: React.FC = () => {
                   />
 
                   <PreFlightCheck />
-                  <WhyIrCard />
                   <ModelLicenseCard />
                   <PitchCheatSheet />
                   <EventLog />

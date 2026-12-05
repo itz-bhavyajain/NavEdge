@@ -1,16 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Terminal } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import type { LiveTelemetrySnapshot, SparklineSample } from '../../hooks/useDmsLoop';
-import type { CameraCapabilitiesReport } from '../../hooks/useCamera';
 import type { EyeFusionMode } from '../../types/edge';
-import type { EnhancementMode } from '../../vision/lowLightEnhance';
-import { LIGHTING_STRESS_LABELS, type LightingStressMode } from '../../vision/lightingStress';
 
 interface DiagnosticsPanelProps {
   hud: LiveTelemetrySnapshot;
   samplesRef: React.RefObject<SparklineSample[]>;
-  cameraCapabilities?: CameraCapabilitiesReport;
 }
 
 const FUSION_MODES: Array<{ value: EyeFusionMode; label: string }> = [
@@ -20,16 +16,10 @@ const FUSION_MODES: Array<{ value: EyeFusionMode; label: string }> = [
   { value: 'EAR_ONLY', label: 'EAR-ONLY' },
 ];
 
-export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
-  hud,
-  samplesRef,
-  cameraCapabilities,
-}) => {
+export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ hud, samplesRef }) => {
   const { state, dispatch } = useEdge();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const threshold = state.settings.opennessRatioThreshold;
-  const [stressOffSnapshot, setStressOffSnapshot] = useState<LiveTelemetrySnapshot['stressStats'] | null>(null);
-  const [stressOnSnapshot, setStressOnSnapshot] = useState<LiveTelemetrySnapshot['stressStats'] | null>(null);
 
   useEffect(() => {
     if (!state.settings.diagnosticsOpen) return;
@@ -172,7 +162,6 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           <div>Audio: {hud.perf.audioMs} ms</div>
           <div>Overlay: {hud.perf.overlayMs} ms</div>
           <div>Glare: {hud.perf.glareMs} ms</div>
-          <div>Enhance: {hud.perf.enhanceMs} ms</div>
           <div>React Sync: {hud.perf.reactSyncMs} ms</div>
           <div>Total Frame: {hud.perf.totalFrameMs} ms</div>
           <div>Real FPS (2s): {hud.perf.realFps}</div>
@@ -184,152 +173,6 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           </span>
           <span>Adjusting glasses: {hud.trace.lastAdjustingGlassesDebug}</span>
         </div>
-      </div>
-
-      {/* Part 1, 2, 4: Vision Quality, Camera Capabilities & Enhancement A/B */}
-      <div className="p-2.5 rounded-lg bg-cockpit-bg/70 border border-cockpit-border space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-cockpit-cyan">
-            Vision Quality &amp; Low-Light Pipeline [LIVE AI]
-          </span>
-          <span className="font-mono text-[11px] text-cockpit-muted">
-            Level: <strong className="text-cockpit-text">{hud.monitoringLevel}</strong> • Condition:{' '}
-            {hud.activeConditionKey.replace('__', ' + ')} • Adapt Base:{' '}
-            {hud.adaptiveEarBaseline.toFixed(3)}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
-          <div>
-            Light: <strong className="text-cockpit-text">{hud.visionQuality.lightLevel}</strong>
-          </div>
-          <div>
-            Score: <strong className="text-cockpit-text">{hud.visionQuality.qualityScore.toFixed(2)}</strong> ({hud.visionQuality.qualityLabel})
-          </div>
-          <div>
-            EyeQ: <strong className="text-cockpit-text">{hud.visionQuality.eyeRegionQuality.toFixed(2)}</strong>
-          </div>
-          <div>
-            MouthQ: <strong className="text-cockpit-text">{hud.visionQuality.mouthRegionQuality.toFixed(2)}</strong>
-          </div>
-          <div>
-            Lum: {hud.visionQuality.frameStats.meanLuminance.toFixed(0)} • Contrast:{' '}
-            {hud.visionQuality.frameStats.contrast.toFixed(0)}
-          </div>
-          <div>
-            Stability: {hud.visionQuality.landmarkStability.toFixed(2)}
-          </div>
-          <div>
-            Enhance: {hud.enhancementActive ? 'ACTIVE' : 'BYPASS'}
-          </div>
-          <div>
-            Cam FPS floor: {cameraCapabilities?.darkFloorActive ? '15 (DARK)' : '24'}
-          </div>
-        </div>
-        {cameraCapabilities && (
-          <div className="text-[11px] font-mono text-cockpit-muted">
-            Camera caps applied: exp={cameraCapabilities.exposureModeApplied ?? 'n/a'}, comp=
-            {cameraCapabilities.exposureCompensationApplied ?? 'n/a'}, wb=
-            {cameraCapabilities.whiteBalanceApplied ?? 'n/a'}, fps=
-            {cameraCapabilities.frameRateApplied ?? 'n/a'}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="text-cockpit-muted">Enhancement A/B:</span>
-          {(['auto', 'off', 'force'] as EnhancementMode[]).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => dispatch({ type: 'UPDATE_SETTINGS', payload: { enhancementMode: mode } })}
-              className={`px-2 py-0.5 rounded border font-mono uppercase ${
-                (state.settings.enhancementMode ?? 'auto') === mode
-                  ? 'bg-cockpit-cyan/20 border-cockpit-cyan text-cockpit-cyan'
-                  : 'border-cockpit-border text-cockpit-muted'
-              }`}
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Part 5: Lighting Stress Test [SIMULATED] */}
-      <div className="p-2.5 rounded-lg bg-cockpit-bg/70 border border-cockpit-amber/40 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-cockpit-amber">
-            Lighting Stress Test [SIMULATED]
-          </span>
-          <span className="text-[10px] font-mono text-cockpit-muted">
-            Simulated low light via software degradation — production uses 940 nm cabin IR [PROPOSED]
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            aria-label="Lighting stress mode"
-            value={state.settings.lightingStressMode ?? 'NORMAL'}
-            onChange={(e) =>
-              dispatch({
-                type: 'UPDATE_SETTINGS',
-                payload: { lightingStressMode: e.target.value as LightingStressMode },
-              })
-            }
-            className="bg-cockpit-card border border-cockpit-border rounded-lg px-2 py-1 text-xs text-cockpit-text"
-          >
-            {(Object.keys(LIGHTING_STRESS_LABELS) as LightingStressMode[]).map((m) => (
-              <option key={m} value={m}>
-                {LIGHTING_STRESS_LABELS[m]}
-              </option>
-            ))}
-          </select>
-          <label className="flex items-center gap-1.5 text-[11px] text-cockpit-text cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(state.settings.lightingStressGlare)}
-              onChange={(e) =>
-                dispatch({
-                  type: 'UPDATE_SETTINGS',
-                  payload: { lightingStressGlare: e.target.checked },
-                })
-              }
-            />
-            <span>Eyewear glare overlay</span>
-          </label>
-          <button
-            type="button"
-            onClick={() => setStressOffSnapshot(hud.stressStats)}
-            className="px-2 py-0.5 rounded border border-cockpit-border text-[11px] font-mono text-cockpit-muted hover:text-white"
-          >
-            Capture Enh OFF
-          </button>
-          <button
-            type="button"
-            onClick={() => setStressOnSnapshot(hud.stressStats)}
-            className="px-2 py-0.5 rounded border border-cockpit-cyan/50 text-[11px] font-mono text-cockpit-cyan hover:bg-cockpit-cyan/10"
-          >
-            Capture Enh ON
-          </button>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
-          <div>Face-found: {hud.stressStats.faceFoundRate}%</div>
-          <div>EAR noise: {hud.stressStats.meanEarNoise.toFixed(4)}</div>
-          <div>Blend agree: {hud.stressStats.blendshapeAgreement}%</div>
-          <div>Model lat: {hud.stressStats.avgLatencyMs} ms</div>
-        </div>
-        {(stressOffSnapshot || stressOnSnapshot) && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono pt-1 border-t border-cockpit-border/50">
-            <div className="text-cockpit-muted">
-              Enh OFF:{' '}
-              {stressOffSnapshot
-                ? `Face ${stressOffSnapshot.faceFoundRate}% · Noise ${stressOffSnapshot.meanEarNoise.toFixed(4)} · Agree ${stressOffSnapshot.blendshapeAgreement}% · ${stressOffSnapshot.avgLatencyMs} ms`
-                : 'Not captured'}
-            </div>
-            <div className="text-cockpit-emerald">
-              Enh ON:{' '}
-              {stressOnSnapshot
-                ? `Face ${stressOnSnapshot.faceFoundRate}% · Noise ${stressOnSnapshot.meanEarNoise.toFixed(4)} · Agree ${stressOnSnapshot.blendshapeAgreement}% · ${stressOnSnapshot.avgLatencyMs} ms`
-                : 'Not captured'}
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="space-y-1">
