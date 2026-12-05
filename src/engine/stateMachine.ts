@@ -30,6 +30,8 @@ export interface DmsFrameInput {
   yawnDetecting?: boolean;
   yawnTriggered: boolean;
   yawnRejectedAsTalking: boolean;
+  yawnSuppressedBySpeech?: boolean;
+  isSpeechActive?: boolean;
   microsleepHoldSec: number;
   distractionSensitivity?: DistractionSensitivity;
   speedKmh?: number;
@@ -327,13 +329,21 @@ export class DmsStateMachine {
       }
     }
 
-    if (input.yawnRejectedAsTalking) {
+    if (input.yawnRejectedAsTalking || input.yawnSuppressedBySpeech) {
+      const bySpeech = Boolean(input.yawnSuppressedBySpeech || input.isSpeechActive);
       suppressions.push({
         cause: 'talkingFilter',
-        title: 'Talking oscillation filtered',
-        detail: 'Rapid mouth open/close in last 1.5 s — suppressed yawn alert',
+        title: bySpeech ? 'Talking / conversation detected' : 'Talking oscillation filtered',
+        detail: bySpeech
+          ? 'YAMNet speech active — suppressed yawn alert'
+          : 'Rapid mouth open/close in last 1.5 s — suppressed yawn alert',
       });
-      this.pushTraceDecision('BLOCKED: suppressed (talking oscillation)', timestampMs);
+      this.pushTraceDecision(
+        bySpeech
+          ? 'BLOCKED: suppressed (Talking / conversation detected)'
+          : 'BLOCKED: suppressed (talking oscillation)',
+        timestampMs,
+      );
     }
 
     if (input.yawnTriggered) {

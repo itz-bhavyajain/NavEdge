@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioClassifier, FilesetResolver } from '@mediapipe/tasks-audio';
-import { COUGH_THRESHOLDS } from '../engine/thresholds';
+import { COUGH_THRESHOLDS, YAWN_THRESHOLDS } from '../engine/thresholds';
 import { AlertEngine } from '../audio/AlertEngine';
 import { useEdge } from '../state/EdgeContext';
+
+const SPEECH_LABEL_RE = /^(speech|conversation|narration,\s*monologue|laughter|chatter)$/i;
 
 export interface CoughStatus {
   active: boolean;
   lastScore: number;
   lastLabel: string;
   coughActiveNow: boolean;
+  isSpeechActive: boolean;
+  speechScore: number;
   coughsInWindow: number;
   audioLatencyMs: number;
   error: string | null;
@@ -26,12 +30,15 @@ export function useAudioCough() {
   const coughTimestampsRef = useRef<number[]>([]);
   const lastAdvisoryMsRef = useRef<number>(-Infinity);
   const lastCoughMsRef = useRef<number>(-Infinity);
+  const speechHoldTimerRef = useRef<number | null>(null);
 
   const [status, setStatus] = useState<CoughStatus>({
     active: false,
     lastScore: 0,
     lastLabel: '',
     coughActiveNow: false,
+    isSpeechActive: false,
+    speechScore: 0,
     coughsInWindow: 0,
     audioLatencyMs: 0,
     error: null,
@@ -131,7 +138,17 @@ export function useAudioCough() {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    setStatus((prev) => ({ ...prev, active: false, coughActiveNow: false }));
+    if (speechHoldTimerRef.current !== null) {
+      window.clearTimeout(speechHoldTimerRef.current);
+      speechHoldTimerRef.current = null;
+    }
+    setStatus((prev) => ({
+      ...prev,
+      active: false,
+      coughActiveNow: false,
+      isSpeechActive: false,
+      speechScore: 0,
+    }));
   }, []);
 
   const startAudio = useCallback(async () => {
@@ -171,9 +188,28 @@ export function useAudioCough() {
         const categories = results[0]?.classifications?.[0]?.categories ?? [];
         const top = categories[0];
         const coughCat = categories.find((c) => /cough|sneeze/i.test(c.categoryName));
+        const speechScore = categories.reduce(
+          (max, c) => (SPEECH_LABEL_RE.test(c.categoryName) ? Math.max(max, c.score) : max),
+          0,
+        );
+        const speechDetected = speechScore >= YAWN_THRESHOLDS.speechScoreThreshold;
+
+        if (speechDetected) {
+          if (speechHoldTimerRef.current !== null) {
+            window.clearTimeout(speechHoldTimerRef.current);
+          }
+          speechHoldTimerRef.current = window.setTimeout(() => {
+            speechHoldTimerRef.current = null;
+            setStatus((prev) => ({ ...prev, isSpeechActive: false, speechScore: 0 }));
+          }, YAWN_THRESHOLDS.speechHoldMs);
+        }
 
         if (coughCat && coughCat.score >= settingsRef.current.coughSensitivity) {
-          setStatus((prev) => ({ ...prev, audioLatencyMs }));
+          setStatus((prev) => ({
+            ...prev,
+            audioLatencyMs,
+            ...(speechDetected ? { isSpeechActive: true, speechScore } : {}),
+          }));
           handleCoughDetection(coughCat.score, coughCat.categoryName, false);
         } else if (top) {
           setStatus((prev) => ({
@@ -181,6 +217,14 @@ export function useAudioCough() {
             lastLabel: top.categoryName,
             lastScore: top.score,
             audioLatencyMs,
+            ...(speechDetected ? { isSpeechActive: true, speechScore } : {}),
+          }));
+        } else if (speechDetected) {
+          setStatus((prev) => ({
+            ...prev,
+            audioLatencyMs,
+            isSpeechActive: true,
+            speechScore,
           }));
         }
       };
@@ -218,6 +262,7 @@ export function useAudioCough() {
 
   return {
     coughStatus: status,
+    isSpeechActive: status.isSpeechActive,
     coughActiveRef: useRef(false),
     simulateCough: () => handleCoughDetection(0.88, 'Cough', true),
   };

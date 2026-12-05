@@ -453,6 +453,7 @@ const EdgeCockpit: React.FC = () => {
     handLandmarkerRef,
     backupSignalRef,
     coughActiveNow: coughStatus.coughActiveNow,
+    isSpeechActive: coughStatus.isSpeechActive,
     audioLatencyMs: coughStatus.audioLatencyMs,
     poseProfile,
     onBenchmarkSample: handleBenchmarkSample,

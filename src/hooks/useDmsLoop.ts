@@ -7,7 +7,7 @@ import {
   evaluateEyeClosureFusion,
   EyeClosureHysteresis,
 } from '../vision/ear';
-import { computeMar, YawnDetector } from '../vision/mar';
+import { computeMar, computeMouthWidth, YawnDetector } from '../vision/mar';
 import { applyNeutralPose, getReliableHeadPose, type HeadPose } from '../vision/headPose';
 import { PerclosWindow } from '../vision/perclos';
 import { BlinkTracker } from '../vision/blink';
@@ -225,6 +225,7 @@ interface UseDmsLoopParams {
   handLandmarkerRef: React.RefObject<HandLandmarker>;
   backupSignalRef: React.RefObject<BackupSignalInput>;
   coughActiveNow: boolean;
+  isSpeechActive?: boolean;
   audioLatencyMs: number;
   poseProfile?: PersonalPoseProfile;
   onBenchmarkSample?: (sample: {
@@ -252,6 +253,7 @@ export function useDmsLoop({
   handLandmarkerRef,
   backupSignalRef,
   coughActiveNow,
+  isSpeechActive = false,
   audioLatencyMs,
   poseProfile,
   onBenchmarkSample,
@@ -268,6 +270,8 @@ export function useDmsLoop({
   );
   const coughActiveRef = useRef(coughActiveNow);
   coughActiveRef.current = coughActiveNow;
+  const isSpeechActiveRef = useRef(isSpeechActive);
+  isSpeechActiveRef.current = isSpeechActive;
   const audioLatencyRef = useRef(audioLatencyMs);
   audioLatencyRef.current = audioLatencyMs;
 
@@ -421,6 +425,7 @@ export function useDmsLoop({
       let landmarksUnreliable = false;
       let eyeClosed = false;
       let mar = 0;
+      let mouthWidth: number | undefined;
       let jawOpen = 0;
       let mouthOpen = false;
       let rawPose: HeadPose = { yaw: 0, pitch: 0, roll: 0 };
@@ -646,6 +651,7 @@ export function useDmsLoop({
           );
 
           const rawMar = computeMar(faceLandmarks, aspectRatio);
+          mouthWidth = computeMouthWidth(faceLandmarks, aspectRatio);
           mar = marSmoothRef.current.update(rawMar, 3);
           jawOpen = jawSmoothRef.current.update(rawJawOpen, 3);
           mouthOpen =
@@ -848,7 +854,11 @@ export function useDmsLoop({
         wizardBlinkCountRef.current += 1;
       }
 
-      const yawnRes = yawnRef.current.update(faceDetected && mouthOpen, nowMs);
+      const yawnRes = yawnRef.current.update(faceDetected && mouthOpen, nowMs, {
+        jawOpen,
+        mouthWidth,
+        isSpeechActive: isSpeechActiveRef.current,
+      });
 
       const coughActive = Boolean(
         coughActiveRef.current || (isBackup && backupSignalRef.current?.coughActive),
@@ -879,6 +889,8 @@ export function useDmsLoop({
         yawnDetecting: yawnRes.isDetecting,
         yawnTriggered: yawnRes.yawnTriggered,
         yawnRejectedAsTalking: yawnRes.rejectedAsTalking,
+        yawnSuppressedBySpeech: yawnRes.suppressedBySpeech,
+        isSpeechActive: isSpeechActiveRef.current,
         microsleepHoldSec: settings.microsleepHoldSec,
         distractionSensitivity: settings.distractionSensitivity,
         speedKmh: vehicle.speedKmh,

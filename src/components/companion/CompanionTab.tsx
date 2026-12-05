@@ -24,7 +24,16 @@ export const CompanionTab: React.FC = () => {
   const totalSuppressedAll =
     state.metrics.suppressedFalseAlarms + state.road.suppressedCutIns + state.mesh.spoofsBlocked;
 
-  const currentTier = score >= 90 ? 'Gold' : score >= 80 ? 'Silver' : 'Standard';
+  const currentTier =
+    score >= 95
+      ? 'Platinum'
+      : score >= 85
+        ? 'Gold'
+        : score >= 80
+          ? 'Silver'
+          : score >= 70
+            ? 'Standard'
+            : 'High Risk';
 
   const exportEvidence = () => {
     const hasCabinMeasured = state.metrics.avgLatencyMs > 0;
@@ -133,36 +142,76 @@ export const CompanionTab: React.FC = () => {
               </span>
             </div>
 
-            {/* Maruti Suzuki Insurance Bonus Tiers */}
+            {/* Maruti Suzuki Insurance Tiers */}
             <div className="p-3.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border space-y-2 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-cockpit-text">
-                  Maruti Suzuki Insurance Bonus Tiers
+                  Maruti Suzuki Insurance Tiers
                 </span>
                 <span className="text-cockpit-amber font-mono text-[10px]">[PROPOSED]</span>
               </div>
               {[
-                { name: 'Gold', range: '90+', perk: '12% Off Renewal' },
-                { name: 'Silver', range: '80–89', perk: '5% Off Renewal' },
-                { name: 'Standard', range: '< 80', perk: 'Base Policy' },
+                {
+                  name: 'Platinum',
+                  range: '95 – 100',
+                  perk: '15% Renewal Discount',
+                  activeClass:
+                    'bg-cockpit-emerald/15 border-cockpit-emerald/50 text-cockpit-emerald font-semibold',
+                },
+                {
+                  name: 'Gold',
+                  range: '85 – 94',
+                  perk: '10% Renewal Discount',
+                  activeClass:
+                    'bg-cockpit-cyan/15 border-cockpit-cyan/50 text-cockpit-cyan font-semibold',
+                },
+                {
+                  name: 'Silver',
+                  range: '80 – 84',
+                  perk: '5% Renewal Discount',
+                  activeClass:
+                    'bg-blue-500/15 border-blue-400/50 text-blue-400 font-semibold',
+                },
+                {
+                  name: 'Standard',
+                  range: '70 – 79',
+                  perk: '0% Change (Standard Rate)',
+                  activeClass:
+                    'bg-slate-500/15 border-slate-400/50 text-slate-300 font-semibold',
+                },
+                {
+                  name: 'High Risk',
+                  range: 'Below 70',
+                  perk: '+10% Premium Surcharge',
+                  activeClass:
+                    'bg-cockpit-coral/15 border-cockpit-coral/50 text-cockpit-coral font-semibold',
+                },
               ].map((tier) => {
                 const active = currentTier === tier.name;
                 return (
                   <div
                     key={tier.name}
-                    className={`flex justify-between px-2.5 py-1.5 rounded-lg border ${
-                      active
-                        ? 'bg-cockpit-emerald/15 border-cockpit-emerald/50 text-cockpit-emerald font-semibold'
-                        : 'border-transparent text-cockpit-muted'
+                    className={`flex justify-between items-center gap-2 px-2.5 py-1.5 rounded-lg border ${
+                      active ? tier.activeClass : 'border-transparent text-cockpit-muted'
                     }`}
                   >
-                    <span>
-                      {tier.name} ({tier.range})
+                    <span className="flex items-center gap-1.5">
+                      <span>
+                        {tier.name} ({tier.range})
+                      </span>
+                      {tier.name === 'High Risk' && (
+                        <span className="px-1.5 py-0.5 rounded bg-cockpit-coral/15 text-cockpit-coral text-[10px] font-medium">
+                          Warning
+                        </span>
+                      )}
                     </span>
-                    <span className="font-mono">{tier.perk}</span>
+                    <span className="font-mono text-right">{tier.perk}</span>
                   </div>
                 );
               })}
+              <p className="pt-1 text-[11px] leading-snug text-cockpit-coral/90">
+                Triggered only by repeated collisions or unsafe driving; defensive braking always carries +0 penalty.
+              </p>
             </div>
 
             {/* Tether & Today's Trip Summary */}

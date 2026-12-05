@@ -68,11 +68,18 @@ export const EYES_COVERED_THRESHOLDS_SEC = {
 } as const;
 
 export const YAWN_THRESHOLDS = {
-  minDurationSec: 0.8,
-  jawOpenTrigger: 0.35,
+  minDurationSec: 1.1,
+  jawOpenTrigger: 0.45,
   defaultMarThreshold: 0.48,
   talkingWindowMs: 1500,
   talkingMaxTransitions: 3,
+  talkingMaxJawReversals: 3,
+  talkingJawDeltaMin: 0.06,
+  speechScoreThreshold: 0.35,
+  speechHoldMs: 2000,
+  speechOverrideJawOpen: 0.68,
+  speechOverrideMinDurationSec: 1.3,
+  speechOverrideMaxWidthSpread: 0.18,
   eyeFreezeAfterYawnSec: 1.0,
   fatiguedCountWindowMs: 10 * 60 * 1000, // 10 minutes
   fatiguedMinCount: 3,

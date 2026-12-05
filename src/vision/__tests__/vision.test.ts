@@ -13,6 +13,7 @@ import {
   type Point2D,
 } from '../landmarkIndices';
 import { YawnDetector, computeMar } from '../mar';
+import { DmsStateMachine } from '../../engine/stateMachine';
 import { applyNeutralPose, decomposeTransformationMatrix } from '../headPose';
 import { PerclosWindow } from '../perclos';
 import { analyzeEyeGlare } from '../glare';
@@ -233,6 +234,75 @@ describe('Yawn vs Talking discrimination (0.8s confirm, 1.5s talking window)', (
     detector.update(true, 8500);
     const afterTalk = detector.update(true, 9350);
     expect(afterTalk.yawnTriggered).toBe(true);
+  });
+
+  it('suppresses talking (isSpeechActive=true, jawOpen 0.25-0.50) and logs Talking / conversation detected, while silent >=1.1s yawn confirms', () => {
+    const detector = new YawnDetector();
+    const sm = new DmsStateMachine();
+
+    // Talking with speech active and normal talking jawOpen (0.25-0.50)
+    const talkSeq = [0.25, 0.46, 0.32, 0.49, 0.46, 0.48, 0.50];
+    let lastSuppressed = false;
+    let loggedTitle = '';
+
+    talkSeq.forEach((jawOpen, idx) => {
+      const t = 1000 + idx * 250;
+      const mouthOpen = jawOpen >= 0.45;
+      const yRes = detector.update(mouthOpen, t, {
+        jawOpen,
+        mouthWidth: 0.2,
+        isSpeechActive: true,
+      });
+      expect(yRes.yawnTriggered).toBe(false);
+      expect(yRes.isYawning).toBe(false);
+
+      const smOut = sm.update({
+        timestampMs: t,
+        faceDetected: true,
+        eyeClosed: false,
+        yawDeg: 0,
+        pitchDeg: 0,
+        perclosPercent: 0,
+        jawOpen,
+        mar: 0.4,
+        yawnDetecting: yRes.isDetecting,
+        yawnTriggered: yRes.yawnTriggered,
+        yawnRejectedAsTalking: yRes.rejectedAsTalking,
+        yawnSuppressedBySpeech: yRes.suppressedBySpeech,
+        isSpeechActive: true,
+        microsleepHoldSec: 2.2,
+      });
+      expect(smOut.alertToFire).toBeNull();
+      const sup = smOut.suppressions.find((s) => s.cause === 'talkingFilter');
+      if (sup) {
+        lastSuppressed = true;
+        loggedTitle = sup.title;
+      }
+    });
+
+    expect(lastSuppressed).toBe(true);
+    expect(loggedTitle).toBe('Talking / conversation detected');
+
+    // Silent sustained wide yawn (>= 1.1s) after speech clears confirms cleanly
+    detector.reset();
+    expect(detector.update(true, 5000, { jawOpen: 0.55, mouthWidth: 0.2, isSpeechActive: false }).yawnTriggered).toBe(false);
+    expect(detector.update(true, 5800, { jawOpen: 0.56, mouthWidth: 0.2, isSpeechActive: false }).yawnTriggered).toBe(false);
+    const silentYawn = detector.update(true, 6150, {
+      jawOpen: 0.56,
+      mouthWidth: 0.2,
+      isSpeechActive: false,
+    });
+    expect(silentYawn.isYawning).toBe(true);
+    expect(silentYawn.yawnTriggered).toBe(true);
+  });
+
+  it('allows unmistakable ultra-wide sustained yawn (>= 0.68 for >= 1.3s) even if speech is active', () => {
+    const detector = new YawnDetector();
+    expect(detector.update(true, 1000, { jawOpen: 0.70, mouthWidth: 0.2, isSpeechActive: true }).yawnTriggered).toBe(false);
+    expect(detector.update(true, 1900, { jawOpen: 0.72, mouthWidth: 0.21, isSpeechActive: true }).yawnTriggered).toBe(false);
+    const confirmed = detector.update(true, 2350, { jawOpen: 0.71, mouthWidth: 0.2, isSpeechActive: true });
+    expect(confirmed.isYawning).toBe(true);
+    expect(confirmed.yawnTriggered).toBe(true);
   });
 });
 
