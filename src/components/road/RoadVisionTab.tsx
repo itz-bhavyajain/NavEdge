@@ -26,6 +26,7 @@ import {
   drawCornerReticle,
   drawRoadActor,
   drawRoadEnvironment,
+  type LabelRect,
   type RoadSimActor,
 } from './roadRenderer';
 import type { RoadDetection, RoadScenarioId } from '../../types/edge';
@@ -57,6 +58,15 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION'
   >('NONE');
   const [hazardPromptActive, setHazardPromptActive] = useState<boolean>(false);
+  const [imuHistory, setImuHistory] = useState<number[]>(() => Array(20).fill(0));
+  const [filterDecisions, setFilterDecisions] = useState<string[]>([
+    'IMU Ego-Motion & Corridor Filter armed',
+  ]);
+  const [alertsFiredCount, setAlertsFiredCount] = useState<number>(0);
+
+  const pushFilterDecision = (msg: string) => {
+    setFilterDecisions((prev) => (prev[0] === msg ? prev : [msg, ...prev].slice(0, 5)));
+  };
 
   const { detectorRef, delegate: odDelegate, initObjectDetector } = useObjectDetector();
 
@@ -728,6 +738,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           const ow = ovCanvas.width;
           const oh = ovCanvas.height;
           oCtx.clearRect(0, 0, ow, oh);
+          const placedLabels: LabelRect[] = [];
 
           for (const d of detections) {
             const isUrgent =
@@ -751,7 +762,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   : '#06B6D4';
             const tag = d.suppressedByImu
               ? `${d.label} • SUPPRESSED`
-              : `${d.label} • ${d.distanceM ?? '--'}m${d.ttcSeconds ? ` • TTC ${d.ttcSeconds.toFixed(1)}s` : ''}`;
+              : `${d.label} ${d.distanceM ?? '--'}m${d.ttcSeconds ? `  TTC ${d.ttcSeconds.toFixed(1)}s` : ''}`;
 
             drawCornerReticle(
               oCtx,
@@ -764,6 +775,8 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               d.suppressedByImu,
               tag,
               ow,
+              oh,
+              placedLabels,
             );
           }
         }
@@ -805,6 +818,10 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
 
         if (suppressedAny && r.activeScenario === 'SAFE_PARALLEL_PASS') {
           dispatch({ type: 'INCREMENT_ROAD_SUPPRESSION' });
+          pushFilterDecision('Cut-in alert SUPPRESSED: safe parallel pass (<25% corridor)');
+        }
+        if (bState.phase === 'BRAKING') {
+          pushFilterDecision('Defensive brake: +0 penalty (Reward-Only)');
         }
 
         // Auto-publish Stalled Vehicle ping to Module 3 V2V Mesh
@@ -841,6 +858,10 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           if (urgentDet.ttcSeconds <= 1.6) {
             if (nowMs - lastAlertMsRef.current >= 2600) {
               lastAlertMsRef.current = nowMs;
+              setAlertsFiredCount((c) => c + 1);
+              pushFilterDecision(
+                `URGENT fired: ${urgentDet.label} TTC ${urgentDet.ttcSeconds.toFixed(1)}s`,
+              );
               AlertEngine.triggerAlert('URGENT', msg, s.voiceAlertsOn, s.masterVolume);
               dispatch({
                 type: 'SET_ALERT',
@@ -898,6 +919,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           });
         }
 
+        setImuHistory((prev) => [...prev.slice(-19), imu.ax]);
         dispatch({
           type: 'UPDATE_ROAD',
           payload: {
@@ -1073,11 +1095,42 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               </span>
             </div>
           )}
+
+          {/* Visible 5 Stress-Test Scenario Buttons under the video */}
+          <div className="cockpit-card p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-cockpit-text">
+                Stress-Test Scenarios [SIMULATED]
+              </span>
+              <span className="text-[11px] text-cockpit-muted">
+                Hold [B] to Brake • Hold [W] to Accel
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(SCENARIO_LABELS) as RoadScenarioId[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={(e) => {
+                    setScenario(id);
+                    e.currentTarget.blur();
+                  }}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-medium ${
+                    road.activeScenario === id
+                      ? 'bg-cockpit-cyan/20 border-cockpit-cyan text-cockpit-cyan'
+                      : 'bg-cockpit-bg border-cockpit-border text-cockpit-muted hover:text-cockpit-text'
+                  }`}
+                >
+                  {SCENARIO_LABELS[id]}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Right 35% — TTC Gauge & Controls */}
+        {/* Right 35% — TTC Risk Gauge, IMU Strip & Filter Decisions */}
         <div className="lg:col-span-4 space-y-4">
-          {/* TTC Risk Gauge */}
+          {/* Large TTC Risk Gauge */}
           <div className="cockpit-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-sm font-semibold">
@@ -1097,22 +1150,128 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               </span>
             </div>
 
-            {routeMode === 'admin' && (
-              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
-                  <div className="text-cockpit-muted">Min TTC</div>
-                  <div className="text-xl font-bold text-cockpit-cyan">
-                    {road.ttcSeconds !== null ? `${road.ttcSeconds.toFixed(1)} s` : '--'}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
-                  <div className="text-cockpit-muted">Suppressed Beeps</div>
-                  <div className="text-xl font-bold text-cockpit-emerald">
-                    {road.suppressedCutIns}
-                  </div>
+            {/* Semi-circular SVG TTC Arc */}
+            <div className="flex flex-col items-center">
+              <svg viewBox="0 0 200 105" className="w-full max-w-[240px]">
+                <path
+                  d="M 20 90 A 80 80 0 0 1 73 15"
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  opacity="0.35"
+                />
+                <path
+                  d="M 78 13 A 80 80 0 0 1 128 15"
+                  fill="none"
+                  stroke="#F59E0B"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  opacity="0.4"
+                />
+                <path
+                  d="M 133 17 A 80 80 0 0 1 180 90"
+                  fill="none"
+                  stroke="#EF4444"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  opacity="0.45"
+                />
+                <text
+                  x="100"
+                  y="72"
+                  textAnchor="middle"
+                  className="fill-cockpit-text font-mono font-bold text-2xl tabular-nums"
+                >
+                  {road.ttcSeconds !== null ? `${road.ttcSeconds.toFixed(1)}s` : '--'}
+                </text>
+                <text x="100" y="92" textAnchor="middle" className="fill-cockpit-muted text-[10px]">
+                  Time-To-Collision
+                </text>
+              </svg>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+              <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted">Alerts Fired</div>
+                <div className="text-lg font-bold text-cockpit-coral tabular-nums">
+                  {alertsFiredCount}
                 </div>
               </div>
-            )}
+              <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted">Suppressed</div>
+                <div className="text-lg font-bold text-cockpit-emerald tabular-nums">
+                  {road.suppressedCutIns}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Visible IMU Ego-Motion Strip + Scrolling Mini-Chart */}
+          <div className="cockpit-card p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-semibold text-cockpit-text">
+                <Activity className="w-4 h-4 text-cockpit-cyan" />
+                <span>IMU Ego-Motion Strip</span>
+              </span>
+              <span className="font-mono text-[10px] text-cockpit-amber">[SIMULATED]</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+              <div className="p-2 rounded-lg bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Yaw Rate</div>
+                <div className="font-bold text-cockpit-cyan tabular-nums">
+                  {road.imu?.yawRate.toFixed(1) ?? '0.0'}°/s
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Accel Ax</div>
+                <div className="font-bold text-cockpit-text tabular-nums">
+                  {road.imu?.ax.toFixed(1) ?? '0.0'} m/s²
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Speed</div>
+                <div className="font-bold text-cockpit-emerald tabular-nums">
+                  {vehicle.speedKmh} km/h
+                </div>
+              </div>
+            </div>
+            <svg viewBox="0 0 200 34" className="w-full h-8 bg-cockpit-bg/60 rounded-lg border border-cockpit-border">
+              <line x1="0" y1="17" x2="200" y2="17" stroke="#1F2D42" strokeWidth="1" />
+              <polyline
+                fill="none"
+                stroke="#06B6D4"
+                strokeWidth="2"
+                points={imuHistory
+                  .map((val, idx) => {
+                    const x = (idx / Math.max(1, imuHistory.length - 1)) * 200;
+                    const y = Math.max(3, Math.min(31, 17 - val * 1.8));
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(' ')}
+              />
+            </svg>
+          </div>
+
+          {/* Filter Decisions Feed */}
+          <div className="cockpit-card p-4 space-y-2 text-xs">
+            <div className="flex items-center justify-between font-semibold text-cockpit-text">
+              <span>Filter Decisions</span>
+              <span className="font-mono text-[10px] text-cockpit-emerald">
+                IMU {road.imuFilterEnabled ? 'ON' : 'OFF'}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {filterDecisions.map((entry, idx) => (
+                <div
+                  key={`${entry}-${idx}`}
+                  className="px-2.5 py-1.5 rounded-lg bg-cockpit-bg/70 border border-cockpit-border text-[11px] text-cockpit-muted truncate"
+                  title={entry}
+                >
+                  {entry}
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Live Detections List */}

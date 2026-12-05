@@ -506,8 +506,72 @@ export function drawRoadActor(
   ctx.restore();
 }
 
+export interface LabelRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /**
- * Draws crisp corner-bracket target reticles (replacing plain rectangles) + compact HUD tag.
+ * Computes a collision-free, canvas-clamped label position for a detection box.
+ * Stacks upward/downward if it overlaps any previously placed label.
+ */
+export function placeNonOverlappingLabel(
+  rx: number,
+  ry: number,
+  rw: number,
+  pillW: number,
+  pillH: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  placed: LabelRect[],
+): { x: number; y: number } {
+  const clampedX = Math.max(4, Math.min(canvasWidth - pillW - 4, rx));
+  let candidateY = ry - pillH - 4;
+  if (candidateY < 4) {
+    candidateY = Math.min(canvasHeight - pillH - 4, ry + 4);
+  }
+
+  // Try stacking upward/downward to avoid overlap with already placed labels
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const overlaps = placed.some(
+      (p) =>
+        clampedX < p.x + p.w + 4 &&
+        clampedX + pillW + 4 > p.x &&
+        candidateY < p.y + p.h + 3 &&
+        candidateY + pillH + 3 > p.y,
+    );
+    if (!overlaps) break;
+    const nextUp = candidateY - (pillH + 4);
+    if (nextUp >= 4) {
+      candidateY = nextUp;
+    } else {
+      candidateY = Math.min(canvasHeight - pillH - 4, candidateY + pillH + 4);
+    }
+  }
+
+  // If still overlapping horizontally, shift beside the box if room
+  if (
+    placed.some(
+      (p) =>
+        clampedX < p.x + p.w + 4 &&
+        clampedX + pillW + 4 > p.x &&
+        candidateY < p.y + p.h + 3 &&
+        candidateY + pillH + 3 > p.y,
+    )
+  ) {
+    const besideX = Math.max(4, Math.min(canvasWidth - pillW - 4, rx + rw + 6));
+    placed.push({ x: besideX, y: candidateY, w: pillW, h: pillH });
+    return { x: besideX, y: candidateY };
+  }
+
+  placed.push({ x: clampedX, y: candidateY, w: pillW, h: pillH });
+  return { x: clampedX, y: candidateY };
+}
+
+/**
+ * Draws crisp corner-bracket target reticles (replacing plain rectangles) + collision-free HUD tag.
  */
 export function drawCornerReticle(
   ctx: CanvasRenderingContext2D,
@@ -520,6 +584,8 @@ export function drawCornerReticle(
   suppressed: boolean,
   tag: string,
   canvasWidth: number,
+  canvasHeight = 360,
+  placedLabels: LabelRect[] = [],
 ): void {
   ctx.save();
   ctx.strokeStyle = color;
@@ -548,18 +614,28 @@ export function drawCornerReticle(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Compact HUD Tag
+  // Compact collision-free HUD Tag
   ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
   const textW = ctx.measureText(tag).width;
-  const pillW = Math.min(canvasWidth - rx, textW + 10);
-  const pillY = Math.max(2, ry - 18);
+  const pillW = Math.min(canvasWidth - 8, textW + 10);
+  const pillH = 16;
+  const pos = placeNonOverlappingLabel(
+    rx,
+    ry,
+    rw,
+    pillW,
+    pillH,
+    canvasWidth,
+    canvasHeight,
+    placedLabels,
+  );
 
-  ctx.fillStyle = 'rgba(11, 17, 26, 0.86)';
+  ctx.fillStyle = 'rgba(11, 17, 26, 0.88)';
   ctx.beginPath();
-  ctx.roundRect(rx, pillY, pillW, 16, 4);
+  ctx.roundRect(pos.x, pos.y, pillW, pillH, 4);
   ctx.fill();
 
   ctx.fillStyle = color;
-  ctx.fillText(tag, rx + 5, pillY + 11.5);
+  ctx.fillText(tag, pos.x + 5, pos.y + 11.5);
   ctx.restore();
 }

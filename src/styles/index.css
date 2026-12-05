@@ -21,7 +21,33 @@
     color: var(--cockpit-text);
     font-size: 14px;
     line-height: 1.5;
+    transition: background-color 200ms ease, color 200ms ease;
   }
+
+  button,
+  a,
+  select,
+  input {
+    transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid #06B6D4;
+    outline-offset: 2px;
+  }
+}
+
+html.projector-mode {
+  --cockpit-border: #334155;
+  --cockpit-muted: #B6C3D8;
+  --cockpit-text: #FFFFFF;
+}
+
+html.projector-mode body {
+  font-size: 16px;
 }
 
 .tabular-nums {

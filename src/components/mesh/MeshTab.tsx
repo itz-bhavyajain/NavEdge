@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Radio,
   ShieldCheck,
@@ -7,6 +7,7 @@ import {
   TrafficCone,
   Trash2,
   MessageSquare,
+  RotateCcw,
 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import { computeAdaptiveSignalMode, queueOrPublishPing } from '../../engine/meshEngine';
@@ -118,6 +119,65 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
   const meshRef = useRef(mesh);
   meshRef.current = mesh;
   const [driverScenario, setDriverScenario] = useState<string>('CLEAR');
+  const storyPlayedRef = useRef(false);
+  const storyTimersRef = useRef<number[]>([]);
+
+  const playHazardStory = useCallback(() => {
+    storyTimersRef.current.forEach((id) => clearTimeout(id));
+    storyTimersRef.current = [];
+    const now = Date.now();
+    // Step 1: 1-car ping -> UNVERIFIED
+    const r1 = queueOrPublishPing(isOnline, [], meshRef.current.queuedMessages, {
+      type: 'Stalled Vehicle',
+      distanceM: 280,
+      token: `SIG-EECO-${now % 1000}`,
+      gridCell: 'IN-MH-MUM-042',
+      timestamp: now,
+    });
+    dispatch({
+      type: 'UPDATE_MESH',
+      payload: {
+        hazards: r1.hazards,
+        queuedMessages: r1.queuedMessages,
+        mqttLog: [r1.mqttEntry, ...meshRef.current.mqttLog].slice(0, 50),
+        approachingCount: 4,
+        signalMode: 'NORMAL_30S',
+      },
+    });
+
+    // Step 2 & 3: 2nd car corroborates -> VERIFIED 500m broadcast
+    const t2 = window.setTimeout(() => {
+      const r2 = queueOrPublishPing(isOnline, r1.hazards, r1.queuedMessages, {
+        type: 'Stalled Vehicle',
+        distanceM: 292,
+        token: `SIG-TOUR-${(now + 1) % 1000}`,
+        gridCell: 'IN-MH-MUM-042',
+        timestamp: Date.now(),
+      });
+      dispatch({
+        type: 'UPDATE_MESH',
+        payload: {
+          hazards: r2.hazards,
+          queuedMessages: r2.queuedMessages,
+          mqttLog: [r2.mqttEntry, ...meshRef.current.mqttLog].slice(0, 50),
+          approachingCount: 5,
+          signalMode: computeAdaptiveSignalMode(5),
+        },
+      });
+    }, 1600);
+    storyTimersRef.current.push(t2);
+  }, [dispatch, isOnline]);
+
+  useEffect(() => {
+    if (!storyPlayedRef.current && meshRef.current.hazards.length === 0) {
+      storyPlayedRef.current = true;
+      const t0 = window.setTimeout(() => playHazardStory(), 350);
+      storyTimersRef.current.push(t0);
+    }
+    return () => {
+      storyTimersRef.current.forEach((id) => clearTimeout(id));
+    };
+  }, [playHazardStory]);
 
   // Animate spacious 500m 2-Lane Highway Corridor & V2V Signal Arcs
   useEffect(() => {
@@ -141,8 +201,9 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
       ctx.fillStyle = '#090F18';
       ctx.fillRect(0, 0, w, h);
 
-      // 500 m Broadcast Wave Ring
+      // Labelled 250 m & 500 m Broadcast Wave Rings
       const radiusPx = Math.min(w * 0.44, h * 0.43);
+      const radius250Px = radiusPx * 0.5;
       const pulseR = radiusPx * (0.85 + 0.15 * ((now / 1800) % 1));
       ctx.strokeStyle = isOnline ? 'rgba(6, 182, 212, 0.18)' : 'rgba(245, 158, 11, 0.18)';
       ctx.lineWidth = 1.5;
@@ -150,6 +211,16 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
       ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
       ctx.stroke();
 
+      // 250 m inner ring
+      ctx.strokeStyle = isOnline ? 'rgba(6, 182, 212, 0.30)' : 'rgba(245, 158, 11, 0.30)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius250Px, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 500 m outer ring
       ctx.strokeStyle = isOnline ? 'rgba(6, 182, 212, 0.45)' : 'rgba(245, 158, 11, 0.45)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -157,6 +228,11 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
       ctx.stroke();
       ctx.fillStyle = isOnline ? 'rgba(6, 182, 212, 0.04)' : 'rgba(245, 158, 11, 0.04)';
       ctx.fill();
+
+      ctx.fillStyle = '#67E8F9';
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText('250 m', cx + 4, cy - radius250Px + 12);
+      ctx.fillText('500 m', cx + 4, cy - radiusPx + 14);
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -499,6 +575,15 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={playHazardStory}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cockpit-cyan/15 border border-cockpit-cyan/50 text-xs font-semibold text-cockpit-cyan hover:bg-cockpit-cyan/25"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Replay Story</span>
+          </button>
+
           {routeMode === 'driver' && (
             <select
               id="driver-mesh-scenario"

@@ -65,9 +65,9 @@ export const CompanionTab: React.FC = () => {
   return (
     <div className="max-w-[1920px] mx-auto p-4 lg:p-6 space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Companion App Phone Mockup */}
+        {/* Left: Companion App Phone Mockup (slightly larger) */}
         <div className="lg:col-span-5 flex justify-center">
-          <div className="w-full max-w-sm rounded-[30px] bg-cockpit-card border-2 border-cockpit-border p-5 space-y-4 shadow-xl">
+          <div className="w-full max-w-md rounded-[30px] bg-cockpit-card border-2 border-cockpit-border p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between text-xs text-cockpit-muted border-b border-cockpit-border pb-3">
               <div className="flex items-center gap-2 font-semibold text-cockpit-text">
                 <Smartphone className="w-4 h-4 text-cockpit-cyan" />
@@ -262,7 +262,6 @@ export const CompanionTab: React.FC = () => {
                 </div>
               </div>
 
-              {/* 5. Privacy Verification */}
               <div className="sm:col-span-2 p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-emerald/35 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs text-cockpit-emerald font-medium">
                   <ShieldCheck className="w-4 h-4" />
@@ -275,6 +274,13 @@ export const CompanionTab: React.FC = () => {
                   DPDP-aligned volatile RAM processing • 0 disk writes
                 </div>
               </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border text-xs text-cockpit-muted">
+              <strong className="text-cockpit-text">How the score works:</strong> Reward-only
+              Safety Score — proactive defensive braking carries{' '}
+              <span className="text-cockpit-emerald font-semibold">+0 penalty</span>, while missed
+              braking or sustained unheeded urgent hazards deduct points.
             </div>
           </div>
         </div>

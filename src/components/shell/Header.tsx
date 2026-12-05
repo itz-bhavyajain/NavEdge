@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck, ExternalLink, CheckCircle2 } from 'lucide-react';
+import { Activity, AlertTriangle, EyeOff, ShieldAlert, ShieldCheck, ExternalLink, CheckCircle2, Monitor } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
 import { StatusPills } from './StatusPills';
 import type { DriverState } from '../../types/edge';
@@ -53,6 +53,17 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
   const [now, setNow] = useState(() => Date.now());
 
   const [offlineReady, setOfflineReady] = useState(false);
+  const [projectorMode, setProjectorMode] = useState(false);
+
+  const toggleProjector = () => {
+    setProjectorMode((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('projector-mode', next);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -110,6 +121,19 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto">
+          <button
+            type="button"
+            onClick={toggleProjector}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium ${
+              projectorMode
+                ? 'bg-cockpit-cyan/20 border-cockpit-cyan text-cockpit-cyan'
+                : 'bg-cockpit-card border-cockpit-border text-cockpit-muted hover:text-cockpit-text'
+            }`}
+            title="Larger text & higher contrast for projector display"
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            <span>Projector</span>
+          </button>
           {routeMode === 'admin' && (
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium ${

@@ -109,3 +109,9 @@
 - **Honest Labels & Error Resilience (`Header.tsx`, `TabBar.tsx`, `StartGate.tsx`, `TabErrorBoundary.tsx`, `useCamera.ts`, `App.tsx`):** Replaced `MODULE n` / `Module 1 Live PoC` dev labels with honest tags; Header shows `Camera idle` before camera starts; wrapped each tab in `TabErrorBoundary`; added global `unhandledrejection` logging; auto-switches to Demo Backup Mode if live camera track ends unexpectedly.
 - **Pre-Flight Check & Model/Licence Card (`PreFlightCheck.tsx`, `ModelLicenseCard.tsx`):** Added 8-item Pre-Flight System Check on StartGate & `/admin`, and Bundled Models & Licences card in `/admin` (all 4 bundled models verified Apache-2.0 with exact sizes).
 - **Cleanup:** Deleted `src/components/placeholders/`, added `tsconfig.tsbuildinfo` to `.gitignore`, extracted `useBackupScenario.ts` to eliminate the `BackupSimulator.tsx` fast-refresh lint warning, and rewrote `README.md`.
+
+## Phase 2 — UI Polish
+- **Road Vision (`roadRenderer.ts`, `RoadVisionTab.tsx`):** Added `placeNonOverlappingLabel` for collision-free, canvas-clamped detection labels; added semi-circular SVG **TTC Risk Gauge**, **IMU Ego-Motion Strip** with scrolling `ax` mini-chart, **Filter Decisions** feed, **Alerts Fired vs Suppressed** counters, and visible 5-scenario buttons under the video on both `/` and `/admin`.
+- **V2V Mesh (`MeshTab.tsx`):** Auto-plays the 3-step hazard corroboration story once on first visit with a **Replay Story** button; added labelled `250 m` and `500 m` range rings.
+- **Companion (`CompanionTab.tsx`):** Balanced layout with `max-w-md` phone mockup and added **"How the score works"** reward-only note.
+- **Global (`index.css`, `Header.tsx`):** Added `180–200 ms` transitions, `focus-visible` keyboard outlines, and a **Projector** mode toggle in the header for larger text and higher contrast.
