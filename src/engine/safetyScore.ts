@@ -21,6 +21,6 @@ export function getScoreDeltaForAlert(level: AlertLevel, isTest?: boolean): numb
 
 export function getAlertRecoveryDelta(driverState: DriverState, elapsedSec: number): number {
   if (driverState !== 'ALERT') return 0;
-  // Recover +0.15 points per second (~9 pts/min) while driving attentively
-  return 0.15 * elapsedSec;
+  // Recover +0.35 points per second (~1 pt every 2.8 s) while driving attentively
+  return 0.35 * elapsedSec;
 }

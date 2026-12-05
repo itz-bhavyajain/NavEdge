@@ -102,7 +102,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   settingsRef.current = settings;
   const safetyScoreRef = useRef(state.safetyScore);
   safetyScoreRef.current = state.safetyScore;
-  const roadScoreRef = useRef(state.roadScore);
+  const scenarioScoresRef = useRef<Map<RoadScenarioId, number>>(new Map([[road.activeScenario, 85]]));
+  const roadScoreRef = useRef<number>(85);
+  const [currentScenarioScore, setCurrentScenarioScore] = useState<number>(85);
   const stateRoadScoreRef = useRef(state.roadScore);
   stateRoadScoreRef.current = state.roadScore;
 
@@ -254,6 +256,14 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     if (scenario === 'TWO_WHEELER_CUT_IN') {
       cutInSideRef.current = cutInSideRef.current === 1 ? -1 : 1;
     }
+    scenarioScoresRef.current.set(roadRef.current.activeScenario, roadScoreRef.current);
+    const nextScenarioScore = scenarioScoresRef.current.get(scenario) ?? 85;
+    roadScoreRef.current = nextScenarioScore;
+    scenarioScoresRef.current.set(scenario, nextScenarioScore);
+    setCurrentScenarioScore(Math.round(nextScenarioScore));
+    const vals = Array.from(scenarioScoresRef.current.values());
+    const avgScore = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : nextScenarioScore;
+    dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(avgScore) });
     const startSpeedKmh = scenario === 'DEFENSIVE_BRAKE' ? 48 : 48;
     roadSimRef.current = createInitialRoadSimState(
       scenario,
@@ -389,27 +399,42 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         });
       }
 
-      // Continuous driving pattern monitor (updates roadScore dynamically on brake, cruise, tailgate, crash)
+      // Continuous driving pattern monitor (updates current scenario score dynamically on brake smoothness, speed, gap & crash)
+      const decelMps2 = isBrakingRef.current ? Math.max(0, -stepRes.imuAx) : 0;
       if (v.gear !== 'PARK' && sim.phase !== 'COLLISION') {
-        if (
-          isBrakingRef.current &&
-          (sim.coachState === 'START_BRAKING' ||
+        if (activeSpeedKmh > r.overspeedLimitKmh) {
+          roadScoreRef.current = Math.max(0, roadScoreRef.current - 2.5 * dtSec);
+        } else if (isBrakingRef.current) {
+          if (decelMps2 > 6.2) {
+            // Panic slam braking
+            roadScoreRef.current = Math.max(0, roadScoreRef.current - 2.5 * dtSec);
+          } else if (
+            (sim.coachState === 'START_BRAKING' ||
+              sim.coachState === 'BRAKE_HARD' ||
+              sim.coachState === 'EASE_OFF') &&
+            decelMps2 >= 2.0 &&
+            decelMps2 <= 5.2
+          ) {
+            // Smooth controlled defensive braking
+            roadScoreRef.current = Math.min(100, roadScoreRef.current + 2.5 * dtSec);
+          } else if (
+            sim.coachState === 'START_BRAKING' ||
             sim.coachState === 'BRAKE_HARD' ||
-            sim.coachState === 'EASE_OFF')
-        ) {
-          // Good proactive/responsive braking
-          roadScoreRef.current = Math.min(100, roadScoreRef.current + 1.8 * dtSec);
-        } else if (sim.coachState === 'BRAKE_HARD' && !isBrakingRef.current) {
+            sim.coachState === 'EASE_OFF'
+          ) {
+            roadScoreRef.current = Math.min(100, roadScoreRef.current + 1.2 * dtSec);
+          }
+        } else if (sim.coachState === 'BRAKE_HARD') {
           // Ignoring critical brake warning
-          roadScoreRef.current = Math.max(0, roadScoreRef.current - 4.0 * dtSec);
-        } else if (sim.coachState === 'START_BRAKING' && !isBrakingRef.current) {
-          roadScoreRef.current = Math.max(0, roadScoreRef.current - 1.2 * dtSec);
+          roadScoreRef.current = Math.max(0, roadScoreRef.current - 6.5 * dtSec);
+        } else if (sim.coachState === 'START_BRAKING') {
+          roadScoreRef.current = Math.max(0, roadScoreRef.current - 3.0 * dtSec);
         } else if (
-          sim.coachState === 'EASE_OFF' ||
           sim.coachState === 'OK_TO_GO' ||
+          sim.coachState === 'EASE_OFF' ||
           (sim.coachState === 'CLEAR' && activeSpeedKmh > 5)
         ) {
-          roadScoreRef.current = Math.min(100, roadScoreRef.current + 1.0 * dtSec);
+          roadScoreRef.current = Math.min(100, roadScoreRef.current + 1.4 * dtSec);
         }
       }
 
@@ -421,10 +446,14 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           sim.outcome.kind === 'COLLISION'
             ? sim.outcome.penalty
             : sim.outcome.kind === 'NEAR_MISS'
-              ? -3
+              ? -4
               : 2;
         roadScoreRef.current = Math.max(0, Math.min(100, roadScoreRef.current + directDelta));
-        dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(roadScoreRef.current) });
+        scenarioScoresRef.current.set(r.activeScenario, roadScoreRef.current);
+        setCurrentScenarioScore(Math.round(roadScoreRef.current));
+        const vals = Array.from(scenarioScoresRef.current.values());
+        const avgRoadScore = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : roadScoreRef.current;
+        dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(avgRoadScore) });
         if (sim.outcome.kind === 'COLLISION') {
           setCollisionsCount((c) => c + 1);
           setAlertsFiredCount((c) => c + 1);
@@ -968,8 +997,15 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           overspeedStartMsRef.current = null;
         }
 
-        if (Math.abs(roadScoreRef.current - stateRoadScoreRef.current) >= 0.5) {
-          dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(roadScoreRef.current) });
+        scenarioScoresRef.current.set(r.activeScenario, roadScoreRef.current);
+        setCurrentScenarioScore(Math.round(roadScoreRef.current));
+        const scoreVals = Array.from(scenarioScoresRef.current.values());
+        const avgRoadScore =
+          scoreVals.length > 0
+            ? scoreVals.reduce((a, b) => a + b, 0) / scoreVals.length
+            : roadScoreRef.current;
+        if (Math.abs(avgRoadScore - stateRoadScoreRef.current) >= 0.5) {
+          dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(avgRoadScore) });
         }
         setImuHistory((prev) => [...prev.slice(-19), imu.ax]);
         dispatch({
@@ -1337,23 +1373,27 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                 Simulation Driving Score Meter
               </span>
               <span className="font-mono font-bold text-sm text-cockpit-emerald tabular-nums">
-                {Math.round(state.roadScore)} / 100
+                {currentScenarioScore} / 100
               </span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-cockpit-bg border border-cockpit-border overflow-hidden">
               <div
                 className={`h-full transition-all duration-200 ${
-                  state.roadScore >= 85
+                  currentScenarioScore >= 85
                     ? 'bg-cockpit-emerald'
-                    : state.roadScore >= 65
+                    : currentScenarioScore >= 65
                       ? 'bg-cockpit-amber'
                       : 'bg-cockpit-coral'
                 }`}
-                style={{ width: `${Math.max(0, Math.min(100, state.roadScore))}%` }}
+                style={{ width: `${Math.max(0, Math.min(100, currentScenarioScore))}%` }}
               />
             </div>
-            <div className="text-[11px] text-cockpit-muted">
-              Updates continuously on braking, speed matching, gap control &amp; impact severity.
+            <div className="flex items-center justify-between text-[11px] font-mono text-cockpit-muted">
+              <span>Current Scenario: {currentScenarioScore}/100</span>
+              <span>
+                Session Road Avg ({scenarioScoresRef.current.size}):{' '}
+                <strong className="text-cockpit-text">{Math.round(state.roadScore)}/100</strong>
+              </span>
             </div>
           </div>
 

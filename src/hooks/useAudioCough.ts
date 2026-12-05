@@ -63,12 +63,15 @@ export function useAudioCough() {
         setStatus((prev) => ({ ...prev, coughActiveNow: false }));
       }, 2000);
 
+      const isSneeze = /sneeze/i.test(label);
       dispatch({
         type: 'PUSH_EVENT',
         payload: {
           module: 'DMS',
           severity: 'INFO',
-          title: isSimulated ? 'Cough detected [SIMULATED]' : 'Cough detected',
+          title: isSimulated
+            ? `${isSneeze ? 'Sneeze' : 'Cough'} detected [SIMULATED]`
+            : `${isSneeze ? 'Sneeze' : 'Cough'} detected`,
           detail: `YAMNet "${label}" (score ${score.toFixed(2)}) • ${count} in last 2 min`,
           latencyMs: null,
           suppressedByFilter: false,
@@ -80,9 +83,11 @@ export function useAudioCough() {
         now - lastAdvisoryMsRef.current >= COUGH_THRESHOLDS.advisoryCooldownMs
       ) {
         lastAdvisoryMsRef.current = now;
-        const msg = 'Repeated coughing — consider a short break and some water.';
+        const msg = isSneeze
+          ? 'Repeated sneezing detected — pull over safely if unwell.'
+          : 'Repeated coughing — consider a short break and some water.';
         AlertEngine.triggerAlert(
-          'CHIME',
+          'VOICE',
           msg,
           settingsRef.current.voiceAlertsOn,
           settingsRef.current.masterVolume,
@@ -90,9 +95,9 @@ export function useAudioCough() {
         dispatch({
           type: 'SET_ALERT',
           payload: {
-            level: 'CHIME',
+            level: 'VOICE',
             message: msg,
-            source: `Audio awareness (${count} coughs / 2 min)`,
+            source: `Audio awareness (${count} ${isSneeze ? 'sneezes' : 'coughs'} / 2 min)`,
             timestamp: now,
           },
         });
@@ -165,7 +170,7 @@ export function useAudioCough() {
         const audioLatencyMs = Number((performance.now() - t0).toFixed(1));
         const categories = results[0]?.classifications?.[0]?.categories ?? [];
         const top = categories[0];
-        const coughCat = categories.find((c) => c.categoryName.toLowerCase().includes('cough'));
+        const coughCat = categories.find((c) => /cough|sneeze/i.test(c.categoryName));
 
         if (coughCat && coughCat.score >= settingsRef.current.coughSensitivity) {
           setStatus((prev) => ({ ...prev, audioLatencyMs }));

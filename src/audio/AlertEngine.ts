@@ -28,12 +28,16 @@ class AlertEngineImpl {
       return;
     }
 
-    // URGENT
-    webAudioSynth.startUrgentLoop(volume);
+    // URGENT: speak dramatic voice first, then start urgent siren after 350ms so speech is heard clearly
     if (voiceOn) {
       speechEngine.speak(message, volume, () => {
         webAudioSynth.playVoiceFallbackChime(volume);
       });
+      window.setTimeout(() => {
+        webAudioSynth.startUrgentLoop(volume);
+      }, 350);
+    } else {
+      webAudioSynth.startUrgentLoop(volume);
     }
   }
 

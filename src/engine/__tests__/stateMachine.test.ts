@@ -307,21 +307,30 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     expect(afterLeave.some((o) => o.alertToFire?.level === 'URGENT')).toBe(true);
   });
 
-  it('hand-yawn confirms at 0.4s with jaw precursor, 0.8s with clue, none without', () => {
-    // 0.4s with jaw precursor (> 0.25)
+  it('hand-yawn confirms at 0.4s with jaw precursor, 0.8s with clue, none without (fires alert on 2nd yawn)', () => {
+    // 0.4s with jaw precursor (> 0.25) -> 1st yawn recorded, 2nd fires alert
     const smPre = new DmsStateMachine();
     stepFrames(smPre, 0, 200, 50, { jawOpen: 0.30 });
-    const occPre = stepFrames(smPre, 250, 700, 50, { mouthOccluded: true });
-    expect(occPre.some((o) => o.alertToFire?.source.includes('Probable yawn'))).toBe(true);
+    const occPre1 = stepFrames(smPre, 250, 700, 50, { mouthOccluded: true });
+    expect(occPre1.some((o) => o.infoEvents.some((e) => e.title.includes('Single hand-yawn')))).toBe(true);
+    stepFrames(smPre, 750, 950, 50, { mouthOccluded: false, jawOpen: 0.30 });
+    const occPre2 = stepFrames(smPre, 1000, 1500, 50, { mouthOccluded: true });
+    expect(occPre2.some((o) => o.alertToFire?.source.includes('Probable yawn'))).toBe(true);
 
-    // 0.8s with eye-narrowing clue
+    // 0.8s with eye-narrowing clue -> 2nd yawn fires alert
     const smClue = new DmsStateMachine();
     stepFrames(smClue, 0, 200, 50, { jawOpen: 0.05 });
-    const occClue = stepFrames(smClue, 250, 1100, 50, {
+    const occClue1 = stepFrames(smClue, 250, 1100, 50, {
       mouthOccluded: true,
       opennessRatio: 0.65,
     });
-    expect(occClue.some((o) => o.alertToFire?.source.includes('Probable yawn'))).toBe(true);
+    expect(occClue1.some((o) => o.infoEvents.some((e) => e.title.includes('Single hand-yawn')))).toBe(true);
+    stepFrames(smClue, 1150, 1300, 50, { mouthOccluded: false, jawOpen: 0.05 });
+    const occClue2 = stepFrames(smClue, 1350, 2250, 50, {
+      mouthOccluded: true,
+      opennessRatio: 0.65,
+    });
+    expect(occClue2.some((o) => o.alertToFire?.source.includes('Probable yawn'))).toBe(true);
 
     // None without clue
     const smNone = new DmsStateMachine();
@@ -333,9 +342,21 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     expect(occNone.some((o) => o.alertToFire !== null)).toBe(false);
   });
 
-  it('fires yawn VOICE alert even 3s after a distraction VOICE alert, and blocks Phone Use during hand-over-mouth', () => {
+  it('fires 2nd yawn VOICE alert even 3s after a distraction VOICE alert, and blocks Phone Use during hand-over-mouth', () => {
     const sm = new DmsStateMachine();
-    stepFrames(sm, 0, 6200, 100, { pitchDeg: 22 });
+    // 1st yawn earlier in session (quietly logged)
+    sm.update({
+      timestampMs: 0,
+      faceDetected: true,
+      eyeClosed: false,
+      yawDeg: 0,
+      pitchDeg: 0,
+      perclosPercent: 0,
+      yawnTriggered: true,
+      yawnRejectedAsTalking: false,
+      microsleepHoldSec: 2.2,
+    });
+    stepFrames(sm, 100, 6200, 100, { pitchDeg: 22 });
     stepFrames(sm, 6300, 9400, 100, { pitchDeg: 0 });
     const yawnOut = sm.update({
       timestampMs: 9500,
@@ -380,9 +401,9 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
     );
     expect(parkOut.some((o) => o.alertToFire !== null)).toBe(false);
 
-    // Trained hand-yawn match confirms YAWN_PROBABLE in 0.4s without triggering Phone Use
+    // Trained hand-yawn match confirms YAWN_PROBABLE in 0.4s (alert fires on 2nd yawn) without triggering Phone Use
     const smTrained = new DmsStateMachine();
-    const out = Array.from({ length: 10 }, (_, i) =>
+    const out1 = Array.from({ length: 10 }, (_, i) =>
       smTrained.update({
         timestampMs: i * 100,
         faceDetected: true,
@@ -397,8 +418,37 @@ describe('DmsStateMachine & Suppression Filter (Module 1.3)', () => {
         handInLowerFrame: true,
       }),
     );
-    expect(out.some((o) => o.alertToFire?.category === 'YAWN')).toBe(true);
-    expect(out.some((o) => o.alertToFire?.source.includes('Phone use'))).toBe(false);
+    expect(out1.some((o) => o.infoEvents.some((e) => e.title.includes('Single hand-yawn')))).toBe(true);
+    smTrained.update({
+      timestampMs: 1100,
+      faceDetected: true,
+      eyeClosed: false,
+      yawDeg: 0,
+      pitchDeg: 8,
+      perclosPercent: 0,
+      yawnTriggered: false,
+      yawnRejectedAsTalking: false,
+      microsleepHoldSec: 2.2,
+      trainedHandYawnMatch: false,
+      handInLowerFrame: false,
+    });
+    const out2 = Array.from({ length: 10 }, (_, i) =>
+      smTrained.update({
+        timestampMs: 1200 + i * 100,
+        faceDetected: true,
+        eyeClosed: false,
+        yawDeg: 0,
+        pitchDeg: 8,
+        perclosPercent: 0,
+        yawnTriggered: false,
+        yawnRejectedAsTalking: false,
+        microsleepHoldSec: 2.2,
+        trainedHandYawnMatch: true,
+        handInLowerFrame: true,
+      }),
+    );
+    expect(out2.some((o) => o.alertToFire?.category === 'YAWN')).toBe(true);
+    expect([...out1, ...out2].some((o) => o.alertToFire?.source.includes('Phone use'))).toBe(false);
   });
 
   it('blocks Hand-Yawn / Fatigue detected when handNearEar is true and mouthOccluded is false', () => {

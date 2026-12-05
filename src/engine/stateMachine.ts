@@ -839,21 +839,35 @@ export class DmsStateMachine {
         category: 'DISTRACTION',
       };
     } else if (input.yawnTriggered) {
-      candidateAlert = {
-        level: 'VOICE',
-        message: 'Fatigue detected, consider a short break',
-        source: `Sustained yawn (>= ${YAWN_THRESHOLDS.minDurationSec} s)`,
-        eventToAlertLatencyMs: 0,
-        category: 'YAWN',
-      };
+      if (this.yawnTimestamps.length >= 2) {
+        candidateAlert = {
+          level: 'VOICE',
+          message: 'Fatigue detected, consider a short break',
+          source: `Multiple yawns (${this.yawnTimestamps.length} in 10 min)`,
+          eventToAlertLatencyMs: 0,
+          category: 'YAWN',
+        };
+      } else {
+        infoEvents.push({
+          title: 'Single yawn noted (1/2)',
+          detail: 'Monitoring yawn frequency — alert triggers on 2+ yawns within 10 min',
+        });
+      }
     } else if (probableYawnTriggered) {
-      candidateAlert = {
-        level: 'VOICE',
-        message: 'Fatigue detected, consider a short break',
-        source: 'Probable yawn (hand over mouth) — Confidence: LOW/MEDIUM',
-        eventToAlertLatencyMs: 0,
-        category: 'YAWN',
-      };
+      if (this.yawnTimestamps.length >= 2) {
+        candidateAlert = {
+          level: 'VOICE',
+          message: 'Fatigue detected, consider a short break',
+          source: `Probable yawn (${this.yawnTimestamps.length} in 10 min) — Confidence: LOW/MEDIUM`,
+          eventToAlertLatencyMs: 0,
+          category: 'YAWN',
+        };
+      } else {
+        infoEvents.push({
+          title: 'Single hand-yawn noted (1/2)',
+          detail: 'Monitoring yawn frequency — alert triggers on 2+ yawns within 10 min',
+        });
+      }
     } else if (eyesCoveredDurationSec >= EYES_COVERED_THRESHOLDS_SEC.tier1Chime) {
       candidateAlert = {
         level: 'CHIME',

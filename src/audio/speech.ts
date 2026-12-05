@@ -2,13 +2,15 @@ export type VoicePlaybackStatus = 'IDLE' | 'OK' | 'FAILED';
 export type VoiceLanguage = 'en-IN' | 'hi-IN';
 
 const HINDI_ALERT_MAP: Array<[RegExp, string]> = [
-  [/wake up.*pull over/i, 'सावधान! कृपया सुरक्षित जगह गाड़ी रोकें'],
-  [/wake up.*eyes on the road/i, 'सावधान! तुरंत सड़क पर ध्यान दें'],
+  [/wake up.*pull over/i, 'जल्दी उठो! तुरंत सुरक्षित जगह गाड़ी रोको!'],
+  [/wake up.*eyes on the road/i, 'जल्दी उठो! तुरंत सड़क पर ध्यान दो!'],
   [/eyes on the road/i, 'कृपया सड़क पर ध्यान दें'],
   [/focus on the road/i, 'सड़क पर ध्यान केंद्रित करें'],
   [/stop using your phone/i, 'गाड़ी चलाते समय फोन का उपयोग न करें'],
   [/phone call posture/i, 'गाड़ी चलाते समय फोन कॉल से बचें'],
-  [/fatigue detected/i, 'थकान के संकेत मिले हैं, थोड़ा आराम करें'],
+  [/fatigue detected|multiple yawns/i, 'बार-बार उबासी आ रही है, कृपया थोड़ा आराम करें'],
+  [/repeated coughing/i, 'खांसी आ रही है, तबीयत ठीक न हो तो गाड़ी साइड में रोकें'],
+  [/repeated sneezing/i, 'बार-बार छींक आ रही है, कृपया सावधान रहें और सुरक्षित जगह रुकें'],
   [/watch two-wheeler/i, 'सावधान! आगे दोपहिया वाहन आ रहा है'],
   [/pedestrian ahead/i, 'सावधान! आगे पैदल यात्री है, ब्रेक लगाएं'],
   [/brake! obstacle ahead/i, 'सावधान! आगे बाधा है, ब्रेक लगाएं'],
