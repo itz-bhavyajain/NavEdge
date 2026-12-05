@@ -80,6 +80,8 @@ function loadSavedSettings(): EdgeSettings {
 function createInitialState(): EdgeState {
   return {
     isOnline: true,
+    cabinScore: 96,
+    roadScore: 96,
     safetyScore: 96,
     eventLog: [],
     metrics: {
@@ -267,8 +269,18 @@ function edgeReducer(state: EdgeState, action: EdgeAction): EdgeState {
       return { ...state, delegate: action.payload };
 
     case 'ADJUST_SCORE': {
-      const clamped = Math.max(0, Math.min(100, Number((state.safetyScore + action.payload).toFixed(2))));
-      return { ...state, safetyScore: clamped };
+      const nextCabin = Math.max(
+        0,
+        Math.min(100, Number((state.cabinScore + action.payload).toFixed(2))),
+      );
+      const avg = Math.round((nextCabin + state.roadScore) / 2);
+      return { ...state, cabinScore: nextCabin, safetyScore: avg };
+    }
+
+    case 'SET_ROAD_SCORE': {
+      const nextRoad = Math.max(0, Math.min(100, Number(action.payload.toFixed(1))));
+      const avg = Math.round((state.cabinScore + nextRoad) / 2);
+      return { ...state, roadScore: nextRoad, safetyScore: avg };
     }
 
     case 'SET_BENCHMARK_SUMMARY':

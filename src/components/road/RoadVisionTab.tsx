@@ -102,6 +102,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   settingsRef.current = settings;
   const safetyScoreRef = useRef(state.safetyScore);
   safetyScoreRef.current = state.safetyScore;
+  const roadScoreRef = useRef(state.roadScore);
+  const stateRoadScoreRef = useRef(state.roadScore);
+  stateRoadScoreRef.current = state.roadScore;
 
   const prevDistancesRef = useRef<Map<string, number>>(new Map());
   const lastAlertMsRef = useRef<number>(-Infinity);
@@ -386,11 +389,25 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         });
       }
 
+      // Continuous driving pattern monitor (updates roadScore smoothly without requiring a full stop)
+      if (v.gear !== 'PARK' && sim.phase !== 'COLLISION') {
+        if (sim.coachState === 'BRAKE_HARD' && !isBrakingRef.current) {
+          roadScoreRef.current = Math.max(0, roadScoreRef.current - 2.5 * dtSec);
+        } else if (sim.coachState === 'START_BRAKING' && !isBrakingRef.current) {
+          roadScoreRef.current = Math.max(0, roadScoreRef.current - 0.8 * dtSec);
+        } else if (
+          sim.coachState === 'EASE_OFF' ||
+          sim.coachState === 'OK_TO_GO' ||
+          (sim.coachState === 'CLEAR' && activeSpeedKmh > 5)
+        ) {
+          roadScoreRef.current = Math.min(100, roadScoreRef.current + 0.9 * dtSec);
+        }
+      }
+
       // Record episode outcome once per hazard episode (Collision / Near-Miss / Safe)
       if (sim.outcome && !outcomeRecordedRef.current) {
         outcomeRecordedRef.current = true;
         setEpisodeOutcome(sim.outcome);
-        // Balanced rolling average across Cabin + Road episodes (recovers on safe saves, never tanks to 46 on 1-2 demos)
         const episodeScore =
           sim.outcome.kind === 'COLLISION'
             ? sim.outcome.penalty <= -25
@@ -401,12 +418,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
             : sim.outcome.kind === 'NEAR_MISS'
               ? 88
               : 100;
-        const curScore = safetyScoreRef.current;
-        const nextBlended = Math.round(0.75 * curScore + 0.25 * episodeScore);
-        const delta = nextBlended - curScore;
-        if (delta !== 0) {
-          dispatch({ type: 'ADJUST_SCORE', payload: delta });
-        }
+        const blendedRoad = Math.round(0.75 * roadScoreRef.current + 0.25 * episodeScore);
+        roadScoreRef.current = blendedRoad;
+        dispatch({ type: 'SET_ROAD_SCORE', payload: blendedRoad });
         if (sim.outcome.kind === 'COLLISION') {
           setCollisionsCount((c) => c + 1);
           setAlertsFiredCount((c) => c + 1);
@@ -950,6 +964,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           overspeedStartMsRef.current = null;
         }
 
+        if (Math.abs(roadScoreRef.current - stateRoadScoreRef.current) >= 0.5) {
+          dispatch({ type: 'SET_ROAD_SCORE', payload: Math.round(roadScoreRef.current) });
+        }
         setImuHistory((prev) => [...prev.slice(-19), imu.ax]);
         dispatch({
           type: 'UPDATE_ROAD',
@@ -1306,6 +1323,37 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   {nearMissCount}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Continuous Road Driving Score Meter */}
+          <div className="cockpit-card p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-cockpit-text">
+                Live Road Driving Score Meter
+              </span>
+              <span className="font-mono font-bold text-sm text-cockpit-emerald tabular-nums">
+                {Math.round(state.roadScore)} / 100
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-cockpit-bg border border-cockpit-border overflow-hidden">
+              <div
+                className={`h-full transition-all duration-200 ${
+                  state.roadScore >= 85
+                    ? 'bg-cockpit-emerald'
+                    : state.roadScore >= 65
+                      ? 'bg-cockpit-amber'
+                      : 'bg-cockpit-coral'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, state.roadScore))}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-cockpit-muted font-mono">
+              <span>In-Cabin: {Math.round(state.cabinScore)}</span>
+              <span>Out-Road: {Math.round(state.roadScore)}</span>
+              <span className="text-cockpit-cyan font-semibold">
+                Avg: {Math.round(state.safetyScore)}
+              </span>
             </div>
           </div>
 

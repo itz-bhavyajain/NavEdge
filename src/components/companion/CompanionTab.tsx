@@ -56,6 +56,8 @@ export const CompanionTab: React.FC = () => {
         spoofsBlocked: state.mesh.spoofsBlocked,
         queuedOffline: state.mesh.queuedMessages.length,
       },
+              cabinScore: Math.round(state.cabinScore),
+      roadScore: Math.round(state.roadScore),
       safetyScore: score,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -83,14 +85,28 @@ export const CompanionTab: React.FC = () => {
               </span>
             </div>
 
-            {/* Reward-Only Safety Score */}
-            <div className="p-4 rounded-2xl bg-cockpit-bg border border-cockpit-emerald/40 text-center space-y-1.5">
+            {/* Reward-Only Safety Score (In-Cabin + Out-Scenario Average) */}
+            <div className="p-4 rounded-2xl bg-cockpit-bg border border-cockpit-emerald/40 text-center space-y-2">
               <div className="flex items-center justify-center gap-1.5 text-xs text-cockpit-muted">
                 <Award className="w-4 h-4 text-cockpit-emerald" />
-                <span>Reward-Only Safety Score</span>
+                <span>Total Average Safety Score (Customer Benefits)</span>
               </div>
               <div className="text-4xl font-mono font-bold text-cockpit-emerald tabular-nums">
                 {score}
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1 text-xs font-mono">
+                <div className="p-2 rounded-xl bg-cockpit-card/80 border border-cockpit-border">
+                  <div className="text-[10px] text-cockpit-muted">In-Cabin Score</div>
+                  <div className="text-base font-bold text-cockpit-cyan tabular-nums">
+                    {Math.round(state.cabinScore)}
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-cockpit-card/80 border border-cockpit-border">
+                  <div className="text-[10px] text-cockpit-muted">Out-Scenario Score</div>
+                  <div className="text-base font-bold text-cockpit-emerald tabular-nums">
+                    {Math.round(state.roadScore)}
+                  </div>
+                </div>
               </div>
               <div className="inline-block px-2 py-0.5 rounded bg-cockpit-emerald/15 text-cockpit-emerald text-[11px] font-medium">
                 Defensive Braking: 0 Penalty (Reward-Only Policy)

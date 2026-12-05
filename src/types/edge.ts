@@ -187,6 +187,8 @@ export interface VehicleSlice {
 
 export interface EdgeState {
   isOnline: boolean;
+  cabinScore: number;
+  roadScore: number;
   safetyScore: number;
   eventLog: EdgeEvent[];
   metrics: EdgeMetrics;
@@ -218,6 +220,7 @@ export type EdgeAction =
   | { type: 'SET_DRIVER_STATE'; payload: DriverState }
   | { type: 'SET_DELEGATE'; payload: DelegateType }
   | { type: 'ADJUST_SCORE'; payload: number }
+  | { type: 'SET_ROAD_SCORE'; payload: number }
   | { type: 'SET_BENCHMARK_SUMMARY'; payload: BenchmarkSummary }
   | { type: 'UPDATE_ROAD'; payload: Partial<RoadSlice> }
   | { type: 'INCREMENT_ROAD_SUPPRESSION' }
