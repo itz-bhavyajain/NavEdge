@@ -85,11 +85,25 @@ export function useCamera(onStreamEnded?: () => void) {
     };
   }, []);
 
+  const reattachStream = useCallback(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (video && stream) {
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      if (video.paused) {
+        void video.play().catch(() => {});
+      }
+    }
+  }, []);
+
   return {
     videoRef,
     status,
     errorMessage,
     startCamera,
     stopCamera,
+    reattachStream,
   };
 }

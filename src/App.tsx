@@ -133,7 +133,11 @@ const EdgeCockpit: React.FC = () => {
     });
   }, [dispatch]);
 
-  const { videoRef, errorMessage: cameraError, startCamera } = useCamera(handleCameraStreamEnded);
+  const { videoRef, errorMessage: cameraError, startCamera, reattachStream } = useCamera(handleCameraStreamEnded);
+
+  useEffect(() => {
+    reattachStream();
+  }, [activeTab, routeMode, demoStarted, reattachStream]);
 
   // Global unhandled promise rejection resilience
   useEffect(() => {
@@ -654,7 +658,7 @@ const EdgeCockpit: React.FC = () => {
       <PrivacyModal open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
 
       <main className="flex-1 pb-20">
-        {activeTab === 'dms' && (
+        <div className={activeTab === 'dms' ? '' : 'hidden'}>
           <TabErrorBoundary tabName="Cabin DMS">
             <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
                 {!demoStarted ? (
@@ -759,7 +763,7 @@ const EdgeCockpit: React.FC = () => {
             )}
             </div>
           </TabErrorBoundary>
-        )}
+        </div>
 
         {activeTab === 'road' && (
           <TabErrorBoundary tabName="Road Vision">

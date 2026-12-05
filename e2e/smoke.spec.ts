@@ -27,10 +27,16 @@ test('Suzuki Connect Edge+ smoke test across all 4 tabs in Backup Mode', async (
   await expect(page.getByText(/Forward TTC Risk Gauge/i)).toBeVisible();
 
   await page.getByRole('button', { name: /V2V \/ V2I Mesh/i }).click();
-  await expect(page.getByText(/500 m/i).first()).toBeVisible();
+  await expect(page.getByText(/500 m/i).filter({ visible: true }).first()).toBeVisible();
 
   await page.getByRole('button', { name: /Companion & Benchmarks/i }).click();
-  await expect(page.getByText(/Reward-Only Safety Score/i).first()).toBeVisible();
+  await expect(
+    page.getByText(/Reward-Only Safety Score/i).filter({ visible: true }).first(),
+  ).toBeVisible();
+
+  // Switch back to Cabin DMS and ensure stage remains active
+  await page.getByRole('button', { name: /Cabin DMS/i }).click();
+  await expect(page.locator('canvas').filter({ visible: true }).first()).toBeVisible();
 
   expect(consoleErrors).toEqual([]);
 });
