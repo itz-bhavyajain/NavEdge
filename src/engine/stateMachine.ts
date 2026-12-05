@@ -796,7 +796,7 @@ export class DmsStateMachine {
     } else if (effectiveEyeClosedSec >= eyeTiers.tier2Voice) {
       candidateAlert = {
         level: 'VOICE',
-        message: 'Fatigue detected, consider a short break',
+        message: 'Eyes closing — stay alert or take a short break',
         source: `Eye closure ${eyeClosureDurationSec.toFixed(1)} s`,
         eventToAlertLatencyMs: (eyeClosureDurationSec - eyeTiers.tier2Voice) * 1000,
         category: 'DROWSINESS',
@@ -842,7 +842,7 @@ export class DmsStateMachine {
       if (this.yawnTimestamps.length >= 2) {
         candidateAlert = {
           level: 'VOICE',
-          message: 'Fatigue detected, consider a short break',
+          message: 'Frequent yawning detected, consider a short break',
           source: `Multiple yawns (${this.yawnTimestamps.length} in 10 min)`,
           eventToAlertLatencyMs: 0,
           category: 'YAWN',
@@ -857,7 +857,7 @@ export class DmsStateMachine {
       if (this.yawnTimestamps.length >= 2) {
         candidateAlert = {
           level: 'VOICE',
-          message: 'Fatigue detected, consider a short break',
+          message: 'Frequent yawning detected, consider a short break',
           source: `Probable yawn (${this.yawnTimestamps.length} in 10 min) — Confidence: LOW/MEDIUM`,
           eventToAlertLatencyMs: 0,
           category: 'YAWN',
