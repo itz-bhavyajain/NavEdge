@@ -247,12 +247,14 @@ export const CompanionTab: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-2xl font-mono font-bold text-cockpit-cyan tabular-nums">
-                  {state.road.roadLatencyMs > 0 ? `${state.road.roadLatencyMs} ms` : '--'}
+                  {state.road.source !== 'SIMULATOR' && state.road.roadLatencyMs > 0
+                    ? `${state.road.roadLatencyMs} ms`
+                    : '--'}
                 </div>
                 <div className="text-[11px] text-cockpit-muted">
                   {state.road.source !== 'SIMULATOR'
                     ? 'EfficientDet-Lite0 INT8 on video/camera'
-                    : 'Simulated 60 FPS scene • Open Road Vision to measure'}
+                    : 'Simulated 60 FPS scene • Upload video/cam to measure'}
                 </div>
               </div>
 

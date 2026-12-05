@@ -158,6 +158,7 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
   const playHazardStory = useCallback(() => {
     storyTimersRef.current.forEach((id) => clearTimeout(id));
     storyTimersRef.current = [];
+    setDriverScenario('STALLED_TRUCK');
     const now = Date.now();
     // Step 1: 1-car ping -> UNVERIFIED
     const r1 = queueOrPublishPing(isOnline, [], meshRef.current.queuedMessages, {
@@ -264,8 +265,8 @@ export const MeshTab: React.FC<MeshTabProps> = ({ routeMode }) => {
 
       ctx.fillStyle = '#67E8F9';
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText('250 m', cx + 4, cy - radius250Px + 12);
-      ctx.fillText('500 m', cx + 4, cy - radiusPx + 14);
+      ctx.fillText('250 m', cx - 18, Math.min(cy - 92, cy - radius250Px - 4));
+      ctx.fillText('500 m', cx - 18, cy - radiusPx + 14);
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';

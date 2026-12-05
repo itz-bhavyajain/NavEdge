@@ -1258,7 +1258,14 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   x="100"
                   y="72"
                   textAnchor="middle"
-                  className="fill-cockpit-text font-mono font-bold text-2xl tabular-nums"
+                  fill={
+                    riskLabel === 'Brake'
+                      ? '#EF4444'
+                      : riskLabel === 'Caution'
+                        ? '#F59E0B'
+                        : '#10B981'
+                  }
+                  className="font-mono font-bold text-2xl tabular-nums"
                 >
                   {road.ttcSeconds !== null ? `${road.ttcSeconds.toFixed(1)}s` : '--'}
                 </text>

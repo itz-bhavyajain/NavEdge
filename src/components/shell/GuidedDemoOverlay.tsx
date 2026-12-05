@@ -34,6 +34,7 @@ export const GuidedDemoOverlay: React.FC<GuidedDemoOverlayProps> = ({
   const [stepIdx, setStepIdx] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
+  const [toolsCollapsed, setToolsCollapsed] = useState(false);
 
   const steps: GuidedStep[] = [
     {
@@ -105,25 +106,48 @@ export const GuidedDemoOverlay: React.FC<GuidedDemoOverlayProps> = ({
 
   return (
     <>
-      {/* Floating Judge Scenarios & Hotkeys triggers */}
+      {/* Floating Judge Scenarios & Hotkeys triggers (collapsible) */}
       <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2 print:hidden">
-        <button
-          type="button"
-          onClick={() => setHotkeysOpen((v) => !v)}
-          className="px-3 py-2 rounded-xl bg-cockpit-card/95 border border-cockpit-border text-xs text-cockpit-muted hover:text-cockpit-text shadow-lg flex items-center gap-1.5"
-          title="Keyboard Shortcuts (? or F1)"
-        >
-          <Keyboard className="w-3.5 h-3.5 text-cockpit-cyan" />
-          <span>Shortcuts (?)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setDrawerOpen((v) => !v)}
-          className="px-3 py-2 rounded-xl bg-cockpit-card/95 border border-cockpit-cyan/50 text-xs font-semibold text-cockpit-cyan hover:bg-cockpit-cyan/15 shadow-lg flex items-center gap-1.5"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>Judge Scenarios</span>
-        </button>
+        {toolsCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setToolsCollapsed(false)}
+            className="px-3 py-1.5 rounded-xl bg-cockpit-card/95 border border-cockpit-border text-xs text-cockpit-cyan shadow-lg"
+          >
+            Demo Tools
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setHotkeysOpen((v) => !v)}
+              className="px-3 py-2 rounded-xl bg-cockpit-card/95 border border-cockpit-border text-xs text-cockpit-muted hover:text-cockpit-text shadow-lg flex items-center gap-1.5"
+              title="Keyboard Shortcuts (? or F1)"
+            >
+              <Keyboard className="w-3.5 h-3.5 text-cockpit-cyan" />
+              <span>Shortcuts (?)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((v) => !v)}
+              className="px-3 py-2 rounded-xl bg-cockpit-card/95 border border-cockpit-cyan/50 text-xs font-semibold text-cockpit-cyan hover:bg-cockpit-cyan/15 shadow-lg flex items-center gap-1.5"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Judge Scenarios</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setToolsCollapsed(true);
+                setDrawerOpen(false);
+              }}
+              aria-label="Collapse demo tools"
+              className="p-2 rounded-xl bg-cockpit-card/95 border border-cockpit-border text-cockpit-muted hover:text-cockpit-text shadow-lg"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
       </div>
 
       {/* Judge Scenarios Drawer */}

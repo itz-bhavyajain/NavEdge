@@ -653,7 +653,7 @@ const EdgeCockpit: React.FC = () => {
       <TabBar activeTab={activeTab} onSelectTab={setActiveTab} />
       <PrivacyModal open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
 
-      <main className="flex-1">
+      <main className="flex-1 pb-20">
         {activeTab === 'dms' && (
           <TabErrorBoundary tabName="Cabin DMS">
             <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
