@@ -129,3 +129,13 @@
 - **Performance (`vite.config.ts`, `App.tsx`):** Lazy-loaded `RoadVisionTab`, `MeshTab`, and `CompanionTab` with `React.lazy` + `Suspense` skeletons and split `react-vendor`, `mediapipe-vendor`, and `lucide-vendor` via `manualChunks`.
 - **Pitch Cheat-Sheet (`PitchCheatSheet.tsx`):** Added slide-to-live mapping card in `/admin`.
 - **Playwright E2E (`playwright.config.ts`, `e2e/smoke.spec.ts`):** Added `npm run test:e2e` camera-free smoke test against `vite preview`.
+
+## Road Vision — Realistic Collision, Braking & Driving Coach Fix
+- **Root Causes Fixed:**
+  1. Removed artificial `minSafeStopFloor = 9.0` and `brakeInitiatedEarlyRef` that previously prevented collisions after an early brake tap.
+  2. Replaced binary fixed-rate braking with progressive deceleration (`2.0 → 7.0 m/s²` over `1.2 s`), `+2.8 m/s²` acceleration, and `-0.4 m/s²` mild drag (`src/engine/roadPhysics.ts`).
+  3. Replaced flat `-10` penalty and `[W]`-clearable collision with severity tiers (`Minor -8`, `Moderate -15`, `Severe -25`, `Near-miss -3`, `Safe +0`), latched `COLLISION` phase, `0.4 s` speed ramp-to-0, `-12 m/s²` IMU spike, and scooter tip-over reaction.
+  4. Replaced `min(1, 8/distance)` rendering clamp with shared `mapGapToPerspective(gapM, horizonY, h)` (`src/components/road/roadRenderer.ts`) so `9 m` is clearly farther than `3 m` and `0 m` reaches the bumper line.
+- **Added Features:**
+  - **Driving Coach Strip** (`CLEAR`, `PREPARE`, `START_BRAKING`, `BRAKE_HARD`, `EASE_OFF`, `OK_TO_GO`, `COLLISION`), Gap / Safe-Gap marker on the speed bar, **Episode Result Card**, `[L]` simulated lane change after safe stop, and **"Stop Judge Scenarios / Return to Normal"** button in `GuidedDemoOverlay.tsx`.
+  - **Tests:** Added 9 pure physics unit tests in `src/engine/__tests__/roadPhysics.test.ts`.

@@ -1,4 +1,5 @@
 import type { RoadDetection } from '../../types/edge';
+import type { CoachState } from '../../engine/roadPhysics';
 
 export type RoadActorKind = 'SCOOTER' | 'AUTO_RICKSHAW' | 'CAR' | 'TRUCK' | 'PEDESTRIAN';
 
@@ -13,6 +14,7 @@ export interface RoadSimActor {
   braking?: boolean;
   hazardFlash?: boolean;
   walkPhase?: number;
+  tippedOver?: boolean;
 }
 
 export interface RoadEnvironmentState {
@@ -21,9 +23,35 @@ export interface RoadEnvironmentState {
   scrollDistancePx: number;
   nowMs: number;
   brakingPhase: 'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION';
+  coachState?: CoachState;
+  coachMessage?: string;
+  gapM?: number | null;
+  safeGapM?: number | null;
+  impactSpeedKmh?: number | null;
+  impactTimerSec?: number;
+  severityLabel?: string;
+  penalty?: number;
   hazardPromptText?: string | null;
   stopGapM?: number | null;
   safetyScore: number;
+}
+
+/**
+ * Shared perspective mapping from bumper-to-bumper gapM to screen Y & scale.
+ * Guarantees 9m looks clearly farther than 3m, and 0m reaches the ego bumper line.
+ */
+export function mapGapToPerspective(
+  gapM: number,
+  horizonY: number,
+  canvasHeight: number,
+): { yBottom: number; scale: number } {
+  const c = 7.5;
+  const g = Math.max(0, gapM);
+  const t = c / (g + c);
+  const bumperY = canvasHeight * 0.9;
+  const yBottom = horizonY + (bumperY - horizonY) * t;
+  const scale = 0.14 + 0.96 * t;
+  return { yBottom, scale };
 }
 
 /**
@@ -43,10 +71,25 @@ export function drawRoadEnvironment(
     nowMs,
     brakingPhase,
     egoSpeedKmh,
+    coachState = 'CLEAR',
+    coachMessage,
+    gapM,
+    safeGapM,
+    impactSpeedKmh,
+    impactTimerSec = 99,
+    severityLabel,
+    penalty,
     hazardPromptText,
     stopGapM,
     safetyScore,
   } = env;
+
+  // Short screen shake during first 0.45s after collision
+  ctx.save();
+  if (brakingPhase === 'COLLISION' && impactTimerSec < 0.45) {
+    const mag = (1 - impactTimerSec / 0.45) * 6;
+    ctx.translate(Math.sin(nowMs * 0.09) * mag, Math.cos(nowMs * 0.11) * mag * 0.6);
+  }
 
   // 1. Sky gradient
   const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
@@ -223,34 +266,81 @@ export function drawRoadEnvironment(
     ctx.fillStyle =
       brakingPhase === 'COLLISION'
         ? '#EF4444'
-        : brakingPhase === 'BRAKING'
-          ? '#F97316'
-          : hazardPromptText
-            ? '#F59E0B'
-            : '#10B981';
+        : coachState === 'BRAKE_HARD'
+          ? '#EF4444'
+          : brakingPhase === 'BRAKING'
+            ? '#F97316'
+            : coachState === 'START_BRAKING' || coachState === 'PREPARE'
+              ? '#F59E0B'
+              : '#10B981';
     ctx.beginPath();
     ctx.roundRect(barX + 1.5, barY + barH - fillH + 1.5, barW - 3, Math.max(2, fillH - 3), 4);
     ctx.fill();
   }
 
-  // Bold "PRESS [B] TO BRAKE NOW!" HUD callout
-  if (brakingPhase === 'NONE' && hazardPromptText) {
-    const pulse = 0.82 + 0.18 * Math.sin(nowMs * 0.012);
-    const boxW = Math.min(w - 64, 430);
-    const bx = (w - boxW) / 2;
-    const by = 44;
-    ctx.fillStyle = `rgba(217, 119, 6, ${0.92 * pulse})`;
+  // Safe gap marker on the side bar (when an in-lane gap exists)
+  if (gapM !== null && gapM !== undefined && safeGapM !== null && safeGapM !== undefined) {
+    const gapRatio = Math.max(0, Math.min(1, gapM / Math.max(1, safeGapM * 1.5)));
+    const safeMarkerY = barY + barH - barH * (1 / 1.5);
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, 30, 8);
+    ctx.moveTo(barX - 4, safeMarkerY);
+    ctx.lineTo(barX + barW + 2, safeMarkerY);
+    ctx.stroke();
+
+    // Small Gap readout pill beside the bar
+    const gapPillText = `Gap ${gapM.toFixed(1)}m / Safe ${safeGapM.toFixed(0)}m`;
+    ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const gw = ctx.measureText(gapPillText).width + 12;
+    ctx.fillStyle = 'rgba(11, 17, 26, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(barX - gw - 6, barY, gw, 18, 5);
     ctx.fill();
-    ctx.strokeStyle = '#FDE68A';
+    ctx.fillStyle = gapRatio >= 1 / 1.5 ? '#34D399' : '#FBBF24';
+    ctx.fillText(gapPillText, barX - gw, barY + 12.5);
+  }
+
+  // Prominent Driving Coach Strip at top of road view
+  if (coachMessage) {
+    const pulse = 0.85 + 0.15 * Math.sin(nowMs * 0.012);
+    const bgMap: Record<CoachState, string> = {
+      CLEAR: 'rgba(16, 185, 129, 0.22)',
+      PREPARE: 'rgba(245, 158, 11, 0.28)',
+      START_BRAKING: 'rgba(217, 119, 6, 0.90)',
+      BRAKE_HARD: `rgba(220, 38, 38, ${0.95 * pulse})`,
+      EASE_OFF: 'rgba(6, 182, 212, 0.85)',
+      OK_TO_GO: 'rgba(16, 185, 129, 0.90)',
+      COLLISION: `rgba(220, 38, 38, ${0.96 * pulse})`,
+    };
+    const borderMap: Record<CoachState, string> = {
+      CLEAR: '#10B981',
+      PREPARE: '#F59E0B',
+      START_BRAKING: '#FDE68A',
+      BRAKE_HARD: '#FCA5A5',
+      EASE_OFF: '#A5F3FC',
+      OK_TO_GO: '#6EE7B7',
+      COLLISION: '#FCA5A5',
+    };
+    const boxW = Math.min(w - 110, 440);
+    const bx = (w - boxW) / 2;
+    const by = 40;
+    ctx.fillStyle = bgMap[coachState];
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, 28, 8);
+    ctx.fill();
+    ctx.strokeStyle = borderMap[coachState];
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(hazardPromptText, w / 2, by + 19);
+    const text =
+      coachState === 'COLLISION' && impactSpeedKmh !== null && impactSpeedKmh !== undefined
+        ? `COLLISION — impact at ${Math.round(impactSpeedKmh)} km/h`
+        : coachMessage;
+    ctx.fillText(text, w / 2, by + 18);
     ctx.textAlign = 'left';
   }
 
@@ -274,16 +364,17 @@ export function drawRoadEnvironment(
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
-    const gapStr = stopGapM ? ` • Safe Gap: ${stopGapM.toFixed(1)} m` : '';
+    const gapStr = stopGapM !== null && stopGapM !== undefined ? ` • Gap: ${stopGapM.toFixed(1)} m` : '';
     const label = isCollision
-      ? `COLLISION / NEAR-MISS • Late Brake (-10 Safety Score Penalty)`
+      ? `${severityLabel ?? 'IMPACT'} (${penalty ?? -25} Safety Score)`
       : isStopped
         ? `STOPPED (0 km/h)${gapStr} • Score: ${Math.round(safetyScore)} (+0 Penalty)`
-        : `BRAKING (${Math.round(egoSpeedKmh)} km/h → 0) • -6.5 m/s²`;
+        : `BRAKING (${Math.round(egoSpeedKmh)} km/h)`;
     ctx.fillText(label, w / 2, by + 18);
     ctx.textAlign = 'left';
   }
 
+  ctx.restore();
   return horizonY;
 }
 
@@ -311,7 +402,7 @@ export function drawRoadActor(
     const cx = x + w * 0.5;
     const cy = y + h * 0.55;
     ctx.translate(cx, cy);
-    ctx.rotate(actor.leanRad ?? 0);
+    ctx.rotate(actor.tippedOver ? 1.18 : (actor.leanRad ?? 0));
     ctx.translate(-cx, -cy);
 
     // Rear tire & mudguard

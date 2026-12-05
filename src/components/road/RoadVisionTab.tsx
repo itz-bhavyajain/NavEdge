@@ -28,9 +28,17 @@ import {
   evaluateOverspeedAlert,
 } from '../../engine/senseEngine';
 import {
+  COACH_MESSAGES,
+  createInitialRoadSimState,
+  stepRoadSim,
+  type RoadEpisodeOutcome,
+  type RoadSimState,
+} from '../../engine/roadPhysics';
+import {
   drawCornerReticle,
   drawRoadActor,
   drawRoadEnvironment,
+  mapGapToPerspective,
   type LabelRect,
   type RoadSimActor,
 } from './roadRenderer';
@@ -69,6 +77,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     'IMU Ego-Motion & Corridor Filter armed',
   ]);
   const [alertsFiredCount, setAlertsFiredCount] = useState<number>(0);
+  const [collisionsCount, setCollisionsCount] = useState<number>(0);
+  const [nearMissCount, setNearMissCount] = useState<number>(0);
+  const [episodeOutcome, setEpisodeOutcome] = useState<RoadEpisodeOutcome | null>(null);
   const [turnSignalOn, setTurnSignalOn] = useState<boolean>(false);
   const turnSignalRef = useRef<boolean>(false);
   turnSignalRef.current = turnSignalOn;
@@ -99,35 +110,22 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   const stalledPingSentRef = useRef<boolean>(false);
   const scrollDistanceRef = useRef<number>(0);
   const simSpeedRef = useRef<number>(vehicle.speedKmh);
-  const actorDistRef = useRef<number>(28);
-  const collisionAppliedRef = useRef<boolean>(false);
+  const cutInSideRef = useRef<1 | -1>(1);
+  const roadSimRef = useRef<RoadSimState>(
+    createInitialRoadSimState(road.activeScenario, vehicle.speedKmh || 48, 1),
+  );
+  const outcomeRecordedRef = useRef<boolean>(false);
+  const lastCoachCueMsRef = useRef<number>(-Infinity);
   const isBrakingRef = useRef<boolean>(false);
   const isAcceleratingRef = useRef<boolean>(false);
   const brakeLoggedEpisodeRef = useRef<boolean>(false);
-  const brakeInitiatedEarlyRef = useRef<boolean>(false);
   const prevBrakePhaseUiRef = useRef<'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION'>('NONE');
-  const brakeStateRef = useRef<{
-    active: boolean;
-    phase: 'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION';
-    startSpeedKmh: number;
-    resumeSpeedKmh: number;
-    startMs: number;
-    stoppedAtMs: number | null;
-    stopGapM: number | null;
-  }>({
-    active: false,
-    phase: 'NONE',
-    startSpeedKmh: 48,
-    resumeSpeedKmh: 48,
-    startMs: 0,
-    stoppedAtMs: null,
-    stopGapM: null,
-  });
 
   // Sync external speed changes (slider / arrow keys) when not actively braking
   useEffect(() => {
-    if (!brakeStateRef.current.active) {
+    if (!isBrakingRef.current && !isAcceleratingRef.current && roadSimRef.current.phase !== 'COLLISION') {
       simSpeedRef.current = vehicle.speedKmh;
+      roadSimRef.current.egoSpeedMps = Math.max(0, vehicle.speedKmh / 3.6);
     }
   }, [vehicle.speedKmh]);
 
@@ -155,9 +153,6 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     AlertEngine.unlock();
     AlertEngine.clearUrgent();
     dispatch({ type: 'CLEAR_ALERT' });
-    if (actorDistRef.current >= 12) {
-      brakeInitiatedEarlyRef.current = true;
-    }
     isBrakingRef.current = true;
     isAcceleratingRef.current = false;
   };
@@ -168,16 +163,26 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
 
   const startHoldAccelerate = () => {
     AlertEngine.unlock();
-    if (brakeStateRef.current.phase === 'COLLISION') {
-      brakeStateRef.current.phase = 'NONE';
-      collisionAppliedRef.current = false;
-    }
+    // LATCHED COLLISION: pressing [W] must NOT clear COLLISION
     isAcceleratingRef.current = true;
     isBrakingRef.current = false;
   };
 
   const stopHoldAccelerate = () => {
     isAcceleratingRef.current = false;
+  };
+
+  const changeLanePass = () => {
+    const sim = roadSimRef.current;
+    if (sim.scenario === 'STALLED_VEHICLE' && sim.phase === 'SAFE_STOP') {
+      roadSimRef.current = {
+        ...sim,
+        obstacle: sim.obstacle ? { ...sim.obstacle, lateralOffset: -1.0, inLane: false } : null,
+        phase: 'OK_TO_GO',
+        coachState: 'OK_TO_GO',
+      };
+      pushFilterDecision('Simulated lane change past stalled vehicle — OK to go');
+    }
   };
 
   useEffect(() => {
@@ -196,6 +201,9 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
       } else if (e.key === 'w' || e.key === 'W') {
         e.preventDefault();
         startHoldAccelerate();
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        changeLanePass();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -223,10 +231,6 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
   const resumeDrive = () => {
     const currentScenario = roadRef.current.activeScenario;
     setScenario(currentScenario);
-    simSpeedRef.current = 48;
-    if (vehicleRef.current.gear !== 'PARK') {
-      dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: 48 } });
-    }
   };
 
   const setScenario = (scenario: RoadScenarioId) => {
@@ -236,18 +240,30 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     stalledPingSentRef.current = false;
     lastAlertMsRef.current = -Infinity;
     lastCautionMsRef.current = -Infinity;
-    collisionAppliedRef.current = false;
+    lastCoachCueMsRef.current = -Infinity;
+    outcomeRecordedRef.current = false;
     isBrakingRef.current = false;
     isAcceleratingRef.current = false;
     brakeLoggedEpisodeRef.current = false;
-    brakeInitiatedEarlyRef.current = false;
+    setEpisodeOutcome(null);
     setHazardPromptActive(false);
 
-    if (scenario === 'TWO_WHEELER_CUT_IN') actorDistRef.current = 36;
-    else if (scenario === 'STALLED_VEHICLE') actorDistRef.current = 38;
-    else if (scenario === 'PEDESTRIAN_DUSK') actorDistRef.current = 34;
-    else if (scenario === 'DEFENSIVE_BRAKE') actorDistRef.current = 24;
-    else actorDistRef.current = 32;
+    if (scenario === 'TWO_WHEELER_CUT_IN') {
+      cutInSideRef.current = cutInSideRef.current === 1 ? -1 : 1;
+    }
+    const startSpeedKmh = scenario === 'DEFENSIVE_BRAKE' ? 48 : 48;
+    roadSimRef.current = createInitialRoadSimState(
+      scenario,
+      startSpeedKmh,
+      cutInSideRef.current,
+    );
+    simSpeedRef.current = startSpeedKmh;
+    prevBrakePhaseUiRef.current = 'NONE';
+    setBrakingPhaseUi('NONE');
+
+    if (vehicleRef.current.gear !== 'PARK') {
+      dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: startSpeedKmh } });
+    }
 
     const updates: Partial<typeof road> = {
       activeScenario: scenario,
@@ -256,52 +272,6 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
     };
     if (scenario === 'PEDESTRIAN_DUSK') {
       updates.duskSim = true;
-    }
-    if (scenario === 'DEFENSIVE_BRAKE') {
-      const startSpd = Math.max(40, vehicleRef.current.speedKmh || 48);
-      brakeStateRef.current = {
-        active: true,
-        phase: 'BRAKING',
-        startSpeedKmh: startSpd,
-        resumeSpeedKmh: startSpd,
-        startMs: performance.now(),
-        stoppedAtMs: null,
-        stopGapM: null,
-      };
-      simSpeedRef.current = startSpd;
-      isBrakingRef.current = true;
-      prevBrakePhaseUiRef.current = 'BRAKING';
-      setBrakingPhaseUi('BRAKING');
-      updates.defensiveBrakesCount = road.defensiveBrakesCount + 1;
-      dispatch({
-        type: 'PUSH_EVENT',
-        payload: {
-          module: 'ROAD',
-          severity: 'INFO',
-          title: 'Safe Defensive Brake executed (+0 Penalty)',
-          detail: `Decelerating ${startSpd} → 0 km/h (-4.5 m/s²); Safety Score preserved at ${Math.round(state.safetyScore)}`,
-          latencyMs: road.roadLatencyMs || null,
-          suppressedByFilter: false,
-        },
-      });
-    } else {
-      const targetSpeed =
-        vehicleRef.current.speedKmh < 15 ? 48 : Math.max(40, vehicleRef.current.speedKmh || 48);
-      brakeStateRef.current = {
-        active: false,
-        phase: 'NONE',
-        startSpeedKmh: targetSpeed,
-        resumeSpeedKmh: targetSpeed,
-        startMs: 0,
-        stoppedAtMs: null,
-        stopGapM: null,
-      };
-      simSpeedRef.current = targetSpeed;
-      prevBrakePhaseUiRef.current = 'NONE';
-      setBrakingPhaseUi('NONE');
-      if (vehicleRef.current.speedKmh !== targetSpeed && vehicleRef.current.gear !== 'PARK') {
-        dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: Math.round(targetSpeed) } });
-      }
     }
     dispatch({ type: 'UPDATE_ROAD', payload: updates });
   };
@@ -365,62 +335,116 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         prevScenario = r.activeScenario;
         scenarioStartMs = nowMs;
         prevDistancesRef.current.clear();
+        if (roadSimRef.current.scenario !== r.activeScenario) {
+          roadSimRef.current = createInitialRoadSimState(
+            r.activeScenario,
+            v.speedKmh || 48,
+            cutInSideRef.current,
+          );
+          outcomeRecordedRef.current = false;
+        }
       }
       const elapsedSec = (nowMs - scenarioStartMs) / 1000;
       const imu = simulateImuStep(r.activeScenario, simSpeedRef.current, nowMs / 1000);
 
-      // Hold-to-brake ([B]) & Hold-to-accelerate ([W]) physics (all scenarios)
-      const bState = brakeStateRef.current;
-      if (bState.phase === 'COLLISION') {
-        simSpeedRef.current = 0;
-        imu.ax = 0;
-      } else if (isBrakingRef.current) {
-        simSpeedRef.current = Math.max(0, simSpeedRef.current - 22 * dtSec);
-        imu.ax = simSpeedRef.current > 0.1 ? -5.8 : 0;
-        bState.active = true;
-        bState.phase = simSpeedRef.current <= 0.1 ? 'STOPPED' : 'BRAKING';
-        bState.stopGapM = Number(actorDistRef.current.toFixed(1));
-        if (!brakeLoggedEpisodeRef.current) {
-          brakeLoggedEpisodeRef.current = true;
-          dispatch({
-            type: 'UPDATE_ROAD',
-            payload: { defensiveBrakesCount: roadRef.current.defensiveBrakesCount + 1 },
-          });
-          dispatch({
-            type: 'PUSH_EVENT',
-            payload: {
-              module: 'ROAD',
-              severity: 'INFO',
-              title: 'Safe Defensive Brake executed (+0 Penalty)',
-              detail: `Braking at -4.5 m/s²; Safety Score preserved at ${Math.round(safetyScoreRef.current)}`,
-              latencyMs: roadRef.current.roadLatencyMs || null,
-              suppressedByFilter: false,
-            },
-          });
-        }
-        if (simSpeedRef.current <= 0.1 && r.activeScenario === 'DEFENSIVE_BRAKE') {
-          isBrakingRef.current = false;
-        }
-      } else if (isAcceleratingRef.current) {
-        simSpeedRef.current = Math.min(48, simSpeedRef.current + 14 * dtSec);
-        imu.ax = simSpeedRef.current < 47.9 ? 2.8 : 0;
-        bState.active = false;
-        bState.phase = 'NONE';
-      } else {
-        // Released [B]: hold/maintain current speed (or stay 0 km/h if stopped)
-        bState.active = false;
-        bState.phase = simSpeedRef.current <= 0.1 ? 'STOPPED' : 'NONE';
-        if (bState.phase === 'STOPPED') {
-          bState.stopGapM = Number(actorDistRef.current.toFixed(1));
-        }
+      // Step pure Road Physics Engine
+      const stepRes = stepRoadSim(roadSimRef.current, {
+        brakeHeld: isBrakingRef.current,
+        accelHeld: isAcceleratingRef.current,
+        dt: dtSec,
+        cruiseSpeedKmh: 48,
+        overspeedLimitKmh: r.overspeedLimitKmh,
+      });
+      roadSimRef.current = stepRes.state;
+      const sim = stepRes.state;
+      if (isBrakingRef.current || isAcceleratingRef.current || sim.phase === 'COLLISION') {
+        imu.ax = stepRes.imuAx;
       }
 
-      if (prevBrakePhaseUiRef.current !== bState.phase) {
-        prevBrakePhaseUiRef.current = bState.phase;
-        setBrakingPhaseUi(bState.phase);
-      }
-
+      simSpeedRef.current = sim.egoSpeedMps * 3.6;
       const activeSpeedKmh = simSpeedRef.current;
+
+      const uiPhase: 'NONE' | 'BRAKING' | 'STOPPED' | 'COLLISION' =
+        sim.phase === 'COLLISION'
+          ? 'COLLISION'
+          : isBrakingRef.current
+            ? 'BRAKING'
+            : activeSpeedKmh <= 0.5
+              ? 'STOPPED'
+              : 'NONE';
+
+      if (prevBrakePhaseUiRef.current !== uiPhase) {
+        prevBrakePhaseUiRef.current = uiPhase;
+        setBrakingPhaseUi(uiPhase);
+      }
+
+      if (isBrakingRef.current && !brakeLoggedEpisodeRef.current) {
+        brakeLoggedEpisodeRef.current = true;
+        dispatch({
+          type: 'UPDATE_ROAD',
+          payload: { defensiveBrakesCount: roadRef.current.defensiveBrakesCount + 1 },
+        });
+      }
+
+      // Record episode outcome once per hazard episode (Collision / Near-Miss / Safe)
+      if (sim.outcome && !outcomeRecordedRef.current) {
+        outcomeRecordedRef.current = true;
+        setEpisodeOutcome(sim.outcome);
+        if (sim.outcome.penalty < 0) {
+          dispatch({ type: 'ADJUST_SCORE', payload: sim.outcome.penalty });
+        }
+        if (sim.outcome.kind === 'COLLISION') {
+          setCollisionsCount((c) => c + 1);
+          setAlertsFiredCount((c) => c + 1);
+          AlertEngine.triggerAlert(
+            'URGENT',
+            `Collision at ${Math.round(sim.outcome.impactSpeedKmh ?? 0)} km/h`,
+            s.voiceAlertsOn,
+            s.masterVolume,
+          );
+          window.setTimeout(() => AlertEngine.clearUrgent(), 1200);
+        } else if (sim.outcome.kind === 'NEAR_MISS') {
+          setNearMissCount((c) => c + 1);
+          AlertEngine.triggerAlert('CHIME', sim.outcome.severityLabel, s.voiceAlertsOn, s.masterVolume);
+        } else {
+          AlertEngine.triggerAlert('CHIME', 'Safe gap — OK to go', s.voiceAlertsOn, s.masterVolume);
+        }
+        dispatch({
+          type: 'PUSH_EVENT',
+          payload: {
+            module: 'ROAD',
+            severity:
+              sim.outcome.kind === 'COLLISION'
+                ? 'URGENT'
+                : sim.outcome.kind === 'NEAR_MISS'
+                  ? 'CHIME'
+                  : 'INFO',
+            title: `${SCENARIO_LABELS[r.activeScenario]}: ${sim.outcome.severityLabel}`,
+            detail: `${sim.outcome.tip} (Min gap ${sim.outcome.minGapM} m, Penalty ${sim.outcome.penalty})`,
+            latencyMs: null,
+            suppressedByFilter: false,
+          },
+        });
+      }
+
+      // Coach audio cues on transitions only (respecting cooldowns & Voice toggle)
+      if (stepRes.coachTransitioned && v.gear !== 'PARK' && sim.phase !== 'COLLISION') {
+        if (nowMs - lastCoachCueMsRef.current >= 1400) {
+          if (sim.coachState === 'START_BRAKING') {
+            lastCoachCueMsRef.current = nowMs;
+            setAlertsFiredCount((c) => c + 1);
+            AlertEngine.triggerAlert('CHIME', 'Start braking', s.voiceAlertsOn, s.masterVolume);
+          } else if (sim.coachState === 'BRAKE_HARD') {
+            lastCoachCueMsRef.current = nowMs;
+            setAlertsFiredCount((c) => c + 1);
+            AlertEngine.triggerAlert('VOICE', 'Brake hard now', s.voiceAlertsOn, s.masterVolume);
+          } else if (sim.coachState === 'OK_TO_GO') {
+            lastCoachCueMsRef.current = nowMs;
+            AlertEngine.triggerAlert('CHIME', 'Safe gap — OK to go', s.voiceAlertsOn, s.masterVolume);
+          }
+        }
+      }
+
       // CRITICAL: strictly 0 road motion when egoSpeedKmh === 0
       if (activeSpeedKmh > 0.05) {
         scrollDistanceRef.current += (activeSpeedKmh / 3.6) * dtSec * 15;
@@ -432,90 +456,8 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         r.activeScenario === 'PEDESTRIAN_DUSK' ||
         r.activeScenario === 'DEFENSIVE_BRAKE';
 
-      // 2.0 s normal cruising lead-in before hazard closes in
-      const hazardActiveAfterLeadIn =
-        r.activeScenario === 'DEFENSIVE_BRAKE' || elapsedSec >= 2.0;
-
-      if (isHazardScenario && hazardActiveAfterLeadIn && bState.phase !== 'COLLISION') {
-        const obsSpeedKmh =
-          r.activeScenario === 'TWO_WHEELER_CUT_IN'
-            ? 18
-            : r.activeScenario === 'DEFENSIVE_BRAKE'
-              ? 16
-              : r.activeScenario === 'PEDESTRIAN_DUSK'
-                ? 4
-                : 0;
-        // Real relative closing speed directly from (egoSpeedKmh - obstacleSpeedKmh)
-        const closingMps = (activeSpeedKmh - obsSpeedKmh) / 3.6;
-        const minSafeStopFloor =
-          brakeInitiatedEarlyRef.current &&
-          (r.activeScenario === 'STALLED_VEHICLE' || r.activeScenario === 'TWO_WHEELER_CUT_IN')
-            ? 9.0
-            : 2.6;
-        if (closingMps > 0) {
-          actorDistRef.current = Math.max(
-            minSafeStopFloor,
-            actorDistRef.current - closingMps * dtSec,
-          );
-        } else if (closingMps < 0) {
-          actorDistRef.current = Math.min(38, actorDistRef.current - closingMps * dtSec);
-        }
-      }
-
       const showHazardPrompt =
-        bState.phase !== 'COLLISION' &&
-        isHazardScenario &&
-        hazardActiveAfterLeadIn &&
-        activeSpeedKmh > 12 &&
-        actorDistRef.current <= 28 &&
-        actorDistRef.current >= 3.5;
-
-      const hazardPromptText = showHazardPrompt
-        ? r.activeScenario === 'TWO_WHEELER_CUT_IN'
-          ? '⚠ HAZARD CUT-IN — HOLD [B] TO BRAKE NOW!'
-          : r.activeScenario === 'PEDESTRIAN_DUSK'
-            ? '⚠ PEDESTRIAN AHEAD — HOLD [B] TO BRAKE NOW!'
-            : '⚠ STALLED VEHICLE — HOLD [B] TO BRAKE NOW!'
-        : null;
-
-      if (
-        bState.phase !== 'COLLISION' &&
-        isHazardScenario &&
-        r.activeScenario !== 'DEFENSIVE_BRAKE' &&
-        actorDistRef.current < 3.5 &&
-        activeSpeedKmh > 10 &&
-        !collisionAppliedRef.current
-      ) {
-        collisionAppliedRef.current = true;
-        bState.active = true;
-        bState.phase = 'COLLISION';
-        simSpeedRef.current = 0;
-        setBrakingPhaseUi('COLLISION');
-        setHazardPromptActive(false);
-        AlertEngine.triggerAlert('URGENT', 'Impact risk! Late braking', s.voiceAlertsOn, s.masterVolume);
-        dispatch({
-          type: 'SET_ALERT',
-          payload: {
-            level: 'URGENT',
-            message: 'Impact risk! Late braking (-10 Safety Score Penalty)',
-            source: 'ROAD',
-            timestamp: Date.now(),
-          },
-        });
-        dispatch({ type: 'ADJUST_SCORE', payload: -10 });
-        dispatch({ type: 'UPDATE_VEHICLE', payload: { speedKmh: 0 } });
-        dispatch({
-          type: 'PUSH_EVENT',
-          payload: {
-            module: 'ROAD',
-            severity: 'URGENT',
-            title: 'Missed/Late Brake — -10 Safety Score Penalty',
-            detail: 'Failed to brake in time (< 3.5 m); Safety Score deducted by 10 points',
-            latencyMs: null,
-            suppressedByFilter: false,
-          },
-        });
-      }
+        sim.coachState === 'START_BRAKING' || sim.coachState === 'BRAKE_HARD';
 
       let detections: RoadDetection[] = [];
       let odLatencyMs = 0;
@@ -532,48 +474,50 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               egoSpeedKmh: activeSpeedKmh,
               scrollDistancePx: scrollDistanceRef.current,
               nowMs,
-              brakingPhase: bState.phase,
-              hazardPromptText,
-              stopGapM: bState.stopGapM,
+              brakingPhase: uiPhase,
+              coachState: sim.coachState,
+              coachMessage:
+                sim.phase === 'SAFE_STOP'
+                  ? 'Stopped safely — hazard reported to mesh'
+                  : COACH_MESSAGES[sim.coachState],
+              gapM: sim.gapM,
+              safeGapM: stepRes.safeGapM,
+              impactSpeedKmh: sim.impactSpeedKmh,
+              impactTimerSec: sim.impactTimerSec,
+              severityLabel: sim.outcome?.severityLabel,
+              penalty: sim.outcome?.penalty,
+              stopGapM: sim.gapM,
               safetyScore: safetyScoreRef.current,
             });
 
-            // Build 2.5D scenario actors
+            // Build 2.5D scenario actors directly from roadPhysics state
             const actors: RoadSimActor[] = [];
-            if (r.activeScenario === 'TWO_WHEELER_CUT_IN') {
-              const cutProgress = Math.min(1, Math.max(0, elapsedSec - 2.0) / 1.8);
-              actors.push({
-                id: 'sim-scooter-cutin',
-                label: 'Two-Wheeler',
-                kind: 'SCOOTER',
-                laneOffset: 0.95 * (1 - cutProgress),
-                distanceM: actorDistRef.current,
-                speedKmh: 18,
-                leanRad: (1 - cutProgress) * -0.18,
-              });
-            } else if (r.activeScenario === 'STALLED_VEHICLE') {
-              actors.push({
-                id: 'sim-stalled-car',
-                label: 'Vehicle',
-                kind: 'TRUCK',
-                laneOffset: 0,
-                distanceM: actorDistRef.current,
-                speedKmh: 0,
-                hazardFlash: true,
-              });
-            } else if (r.activeScenario === 'PEDESTRIAN_DUSK') {
-              // Pedestrian walks all the way across to the opposite curb (+1.25) and clears the lane
-              const walk = Math.min(1, Math.max(0, elapsedSec - 2.0) / 3.8);
-              const pedLane = -0.95 + walk * 2.2;
-              if (pedLane <= 1.2) {
+            if (sim.obstacle && sim.gapM !== null) {
+              const obs = sim.obstacle;
+              if (
+                obs.type === 'PEDESTRIAN' &&
+                obs.lateralOffset > 1.15 &&
+                sim.phase !== 'COLLISION'
+              ) {
+                // Cleared corridor
+              } else {
                 actors.push({
-                  id: 'sim-ped-cross',
-                  label: 'Pedestrian',
-                  kind: 'PEDESTRIAN',
-                  laneOffset: pedLane,
-                  distanceM: actorDistRef.current,
-                  speedKmh: 4,
-                  walkPhase: bState.phase === 'COLLISION' ? 0 : nowMs * 0.012,
+                  id: `sim-${r.activeScenario.toLowerCase()}`,
+                  label:
+                    obs.type === 'SCOOTER'
+                      ? 'Two-Wheeler'
+                      : obs.type === 'PEDESTRIAN'
+                        ? 'Pedestrian'
+                        : 'Vehicle',
+                  kind: obs.type,
+                  laneOffset: obs.lateralOffset,
+                  distanceM: sim.gapM,
+                  speedKmh: Math.round(obs.speedMps * 3.6),
+                  leanRad: obs.type === 'SCOOTER' ? obs.lateralOffset * -0.18 : undefined,
+                  tippedOver: obs.tippedOver,
+                  hazardFlash: obs.type === 'TRUCK',
+                  braking: obs.type === 'CAR',
+                  walkPhase: sim.phase === 'COLLISION' ? 0 : nowMs * 0.012,
                 });
               }
             } else if (r.activeScenario === 'SAFE_PARALLEL_PASS') {
@@ -596,18 +540,8 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   speedKmh: 40,
                 },
               );
-            } else if (r.activeScenario === 'DEFENSIVE_BRAKE') {
-              actors.push({
-                id: 'sim-brake-car',
-                label: 'Vehicle',
-                kind: 'CAR',
-                laneOffset: 0,
-                distanceM: actorDistRef.current,
-                speedKmh: 16,
-                braking: true,
-              });
             } else {
-              // NORMAL_TRAFFIC
+              // NORMAL_TRAFFIC / LANE_DRIFT
               actors.push(
                 {
                   id: 'sim-lead-car',
@@ -636,37 +570,40 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               );
             }
 
-            // Draw 2.5D actors & compute TTC
+            // Draw 2.5D actors & compute TTC using shared perspective mapping (no 8/d clamp)
             const t0 = performance.now();
             detections = actors.map((act) => {
-              const scale = Math.max(0.12, Math.min(1.0, 8 / act.distanceM));
+              const { yBottom, scale } = mapGapToPerspective(act.distanceM, horizonY, h);
               const bh =
                 (act.kind === 'TRUCK'
-                  ? 0.42
+                  ? 0.4
                   : act.label === 'Vehicle'
-                    ? 0.34
+                    ? 0.32
                     : act.label === 'Two-Wheeler'
-                      ? 0.29
-                      : 0.26) * scale;
+                      ? 0.27
+                      : 0.24) * scale;
               const bw =
                 (act.kind === 'TRUCK'
-                  ? 0.25
+                  ? 0.24
                   : act.label === 'Vehicle'
-                    ? 0.22
+                    ? 0.21
                     : act.label === 'Two-Wheeler'
                       ? 0.12
                       : 0.085) * scale;
               const cx = 0.5 + act.laneOffset * (0.28 * scale + 0.08);
-              const cy = horizonY / h + (1 - horizonY / h) * scale * 0.72;
               const bx = Math.max(0.02, Math.min(0.95 - bw, cx - bw / 2));
-              const by = Math.max(0.1, Math.min(0.95 - bh, cy - bh / 2));
+              const by = Math.max(0.1, Math.min(0.96 - bh, yBottom / h - bh));
 
               drawRoadActor(ctx, bx * w, by * h, bw * w, bh * h, act, nowMs);
 
-              const prevD = prevDistancesRef.current.get(act.id) ?? null;
-              prevDistancesRef.current.set(act.id, act.distanceM);
-
-              const ttc = computeTtcSeconds(act.distanceM, prevD, dtSec, activeSpeedKmh);
+              const ttc =
+                sim.obstacle && sim.gapM !== null && act.laneOffset === sim.obstacle.lateralOffset
+                  ? stepRes.ttcSeconds
+                  : (() => {
+                      const prevD = prevDistancesRef.current.get(act.id) ?? null;
+                      prevDistancesRef.current.set(act.id, act.distanceM);
+                      return computeTtcSeconds(act.distanceM, prevD, dtSec, activeSpeedKmh);
+                    })();
               const inCorridor = computeEgoCorridorOverlap({ x: bx, w: bw });
               const filterRes = evaluateImuRoadFilter({
                 ttcSeconds: ttc,
@@ -773,9 +710,12 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                 : isCaution
                   ? '#F59E0B'
                   : '#06B6D4';
-            const tag = d.suppressedByImu
-              ? `${d.label} • SUPPRESSED`
-              : `${d.label} ${d.distanceM ?? '--'}m${d.ttcSeconds ? `  TTC ${d.ttcSeconds.toFixed(1)}s` : ''}`;
+            const tag =
+              roadSimRef.current.phase === 'COLLISION' && !d.suppressedByImu
+                ? `${d.label} • IMPACT`
+                : d.suppressedByImu
+                  ? `${d.label} • SUPPRESSED`
+                  : `${d.label} ${d.distanceM ?? '--'}m${d.ttcSeconds !== null ? `  TTC ${d.ttcSeconds.toFixed(1)}s` : '  TTC --'}`;
 
             drawCornerReticle(
               oCtx,
@@ -833,7 +773,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
           dispatch({ type: 'INCREMENT_ROAD_SUPPRESSION' });
           pushFilterDecision('Cut-in alert SUPPRESSED: safe parallel pass (<25% corridor)');
         }
-        if (bState.phase === 'BRAKING') {
+        if (uiPhase === 'BRAKING') {
           const brakeClass = classifyHardBraking(imu.ax, isHazardScenario);
           if (brakeClass === 'HARSH_BRAKING' && !harshLoggedEpisodeRef.current) {
             harshLoggedEpisodeRef.current = true;
@@ -879,7 +819,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         setHazardPromptActive(Boolean(showHazardPrompt));
 
         let activeRoadAlert: string | null = null;
-        if (v.gear !== 'PARK' && !bState.active && urgentDet && urgentDet.ttcSeconds !== null) {
+        if (v.gear !== 'PARK' && uiPhase !== 'COLLISION' && !isBrakingRef.current && urgentDet && urgentDet.ttcSeconds !== null) {
           const msg =
             urgentDet.label === 'Two-Wheeler'
               ? 'Watch two-wheeler cut-in'
@@ -965,7 +905,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
         }
 
         // Overspeed [SIMULATED OBD/IMU] (>= 4s above +10% CHIME, +20% VOICE, never URGENT)
-        if (v.gear !== 'PARK' && !bState.active && activeSpeedKmh > r.overspeedLimitKmh * 1.1) {
+        if (v.gear !== 'PARK' && roadSimRef.current.phase !== 'COLLISION' && activeSpeedKmh > r.overspeedLimitKmh * 1.1) {
           if (overspeedStartMsRef.current === null) {
             overspeedStartMsRef.current = nowMs;
           }
@@ -1115,7 +1055,23 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   Hold Accel [W]
                 </button>
               )}
-              {(brakingPhaseUi === 'STOPPED' || brakingPhaseUi === 'COLLISION') && (
+              {road.activeScenario === 'STALLED_VEHICLE' &&
+                roadSimRef.current.phase === 'SAFE_STOP' && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      changeLanePass();
+                      e.currentTarget.blur();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-cockpit-cyan text-cockpit-bg font-bold text-xs shadow-lg hover:bg-cyan-400"
+                  >
+                    Change Lane [L] (Simulated)
+                  </button>
+                )}
+              {(brakingPhaseUi === 'STOPPED' ||
+                brakingPhaseUi === 'COLLISION' ||
+                episodeOutcome !== null) && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1125,7 +1081,7 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
                   }}
                   className="px-3.5 py-1.5 rounded-xl bg-cockpit-emerald/90 text-black font-bold text-xs shadow-lg hover:bg-emerald-400"
                 >
-                  Resume Drive / Retry Scenario
+                  Retry scenario
                 </button>
               )}
             </div>
@@ -1170,6 +1126,42 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               <span className="text-xs text-cockpit-muted">
                 PoC: EfficientDet-Lite0 INT8 • Prod NPU: YOLOX-nano [PROPOSED]
               </span>
+            </div>
+          )}
+
+          {/* Episode Result Card (Collision / Near-Miss / Safe Outcome) */}
+          {episodeOutcome && (
+            <div
+              className={`cockpit-card p-4 flex flex-wrap items-center justify-between gap-3 border ${
+                episodeOutcome.kind === 'COLLISION'
+                  ? 'border-cockpit-coral bg-cockpit-coral/15'
+                  : episodeOutcome.kind === 'NEAR_MISS'
+                    ? 'border-cockpit-amber bg-cockpit-amber/15'
+                    : 'border-cockpit-emerald bg-cockpit-emerald/15'
+              }`}
+            >
+              <div className="space-y-0.5 text-xs">
+                <div className="font-bold text-sm text-cockpit-text">
+                  {SCENARIO_LABELS[road.activeScenario]} — {episodeOutcome.severityLabel}
+                </div>
+                <div className="text-cockpit-muted">
+                  {episodeOutcome.impactSpeedKmh !== undefined
+                    ? `Impact speed: ${episodeOutcome.impactSpeedKmh} km/h`
+                    : `Min gap: ${episodeOutcome.minGapM} m`}{' '}
+                  • Score impact:{' '}
+                  <span className="font-mono font-bold">
+                    {episodeOutcome.penalty === 0 ? '+0' : episodeOutcome.penalty}
+                  </span>{' '}
+                  • {episodeOutcome.tip}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resumeDrive}
+                className="px-3 py-1.5 rounded-xl bg-cockpit-cyan text-cockpit-bg font-bold text-xs hover:bg-cyan-400"
+              >
+                Retry scenario
+              </button>
             </div>
           )}
 
@@ -1275,17 +1267,29 @@ export const RoadVisionTab: React.FC<RoadVisionTabProps> = ({ routeMode }) => {
               </svg>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-              <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
-                <div className="text-cockpit-muted">Alerts Fired</div>
-                <div className="text-lg font-bold text-cockpit-coral tabular-nums">
+            <div className="grid grid-cols-4 gap-2 text-xs font-mono">
+              <div className="p-2 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Alerts</div>
+                <div className="text-base font-bold text-cockpit-coral tabular-nums">
                   {alertsFiredCount}
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
-                <div className="text-cockpit-muted">Suppressed</div>
-                <div className="text-lg font-bold text-cockpit-emerald tabular-nums">
+              <div className="p-2 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Suppressed</div>
+                <div className="text-base font-bold text-cockpit-emerald tabular-nums">
                   {road.suppressedCutIns}
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Collisions</div>
+                <div className="text-base font-bold text-cockpit-coral tabular-nums">
+                  {collisionsCount}
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
+                <div className="text-cockpit-muted text-[10px]">Near-Miss</div>
+                <div className="text-base font-bold text-cockpit-amber tabular-nums">
+                  {nearMissCount}
                 </div>
               </div>
             </div>

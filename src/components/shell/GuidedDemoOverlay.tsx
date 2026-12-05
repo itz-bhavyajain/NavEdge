@@ -212,6 +212,24 @@ export const GuidedDemoOverlay: React.FC<GuidedDemoOverlayProps> = ({
             >
               Toggle Offline Mode ({state.isOnline ? 'Currently Online' : 'Currently Offline'})
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ type: 'SET_ONLINE', payload: true });
+                dispatch({ type: 'UPDATE_SETTINGS', payload: { backupMode: false } });
+                onTriggerBackupScenario('NORMAL');
+                dispatch({
+                  type: 'UPDATE_ROAD',
+                  payload: { activeScenario: 'NORMAL_TRAFFIC', activeRoadAlert: null },
+                });
+                dispatch({ type: 'CLEAR_ALERT' });
+                onSelectTab('dms');
+                setDrawerOpen(false);
+              }}
+              className="mt-1 px-2.5 py-1.5 rounded-lg bg-cockpit-emerald/15 border border-cockpit-emerald/50 text-cockpit-emerald font-semibold hover:bg-cockpit-emerald/25 text-left"
+            >
+              Stop Judge Scenarios / Return to Normal
+            </button>
           </div>
         </div>
       )}
