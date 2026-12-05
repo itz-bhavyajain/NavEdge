@@ -72,10 +72,10 @@ export const DriverStageSimpleCard: React.FC = () => {
       <div className="text-right px-4 py-2.5 rounded-xl bg-cockpit-bg/70 border border-cockpit-border">
         <div className="flex items-center justify-end gap-1.5 text-xs text-cockpit-muted">
           <Award className="w-4 h-4 text-cockpit-emerald" />
-          <span>Safety Score</span>
+          <span>In-Cabin Score</span>
         </div>
         <div className="text-3xl font-mono font-bold tabular-nums text-cockpit-emerald">
-          {Math.round(state.safetyScore)}
+          {Math.round(state.cabinScore)}
           <span className="text-xs text-cockpit-muted font-normal">/100</span>
         </div>
         <div className="text-[11px] text-cockpit-muted">Reward-only</div>

@@ -247,6 +247,29 @@ export function drawRoadEnvironment(
     ctx.fillRect(0, 0, w, h);
   }
 
+  // Left-side Live Simulation Safety Score Meter Bar (mirrors right-side speed bar)
+  const sBarX = 12;
+  const sBarY = 46;
+  const sBarW = 10;
+  const sBarH = h - 94;
+  ctx.fillStyle = 'rgba(11, 17, 26, 0.78)';
+  ctx.beginPath();
+  ctx.roundRect(sBarX, sBarY, sBarW, sBarH, 5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const scoreFrac = Math.max(0, Math.min(1, safetyScore / 100));
+  const sFillH = sBarH * scoreFrac;
+  if (sFillH > 1) {
+    ctx.fillStyle =
+      safetyScore >= 85 ? '#10B981' : safetyScore >= 65 ? '#F59E0B' : '#EF4444';
+    ctx.beginPath();
+    ctx.roundRect(sBarX + 1.5, sBarY + sBarH - sFillH + 1.5, sBarW - 3, Math.max(2, sFillH - 3), 4);
+    ctx.fill();
+  }
+
   // Sleek Side Speed & Deceleration Bar (right edge, NO numeric speed text on bar)
   const barX = w - 20;
   const barY = 26;

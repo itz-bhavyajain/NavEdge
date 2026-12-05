@@ -348,6 +348,7 @@ export function useDmsLoop({
   const lastHandLatencyMsRef = useRef(0);
   const lastGlareMsRef = useRef(0);
   const lastGlareDetectedRef = useRef(false);
+  const lastLowLightRef = useRef(false);
   const lastSunglassesDetectedRef = useRef(false);
   const lastReactSyncMsRef = useRef(0);
   const lastFaceBoxRef = useRef<{ box: Box; seenMs: number } | null>(null);
@@ -602,6 +603,7 @@ export function useDmsLoop({
             const eyeSample = sampleVideoEyeGlare(video, faceLandmarks);
             lastGlareMsRef.current = performance.now() - gt0;
             lastGlareDetectedRef.current = settings.spectaclesCompensation && eyeSample.glareDetected;
+            lastLowLightRef.current = eyeSample.meanLuminance < 105;
             lastSunglassesDetectedRef.current = eyeSample.darkEyesDetected;
             glareDetected = lastGlareDetectedRef.current;
             sunglassesDetected = lastSunglassesDetectedRef.current;
@@ -619,6 +621,7 @@ export function useDmsLoop({
               rightBaseline: settings.rightEarBaseline,
               fusionMode: settings.fusionMode,
               glareDetected,
+              lowLightOrGlasses: settings.spectaclesCompensation || lastLowLightRef.current,
               prevRawAvgEar: prevRawEarRef.current,
             },
           });

@@ -57,6 +57,7 @@ export interface EarFusionOptions {
   fusionMode: EyeFusionMode;
   blinkBlendshapeThreshold?: number;
   glareDetected?: boolean;
+  lowLightOrGlasses?: boolean;
   prevRawAvgEar?: number | null;
 }
 
@@ -98,10 +99,18 @@ export function evaluateEyeClosureFusion(params: {
 
   let eyeClosed = false;
   if (landmarksUnreliable) {
-    eyeClosed = blendSaysClosed;
+    eyeClosed = options.lowLightOrGlasses
+      ? blendSaysClosed || opennessRatio < options.opennessRatioThreshold - 0.12
+      : blendSaysClosed;
   } else if (options.glareDetected) {
     // Glare detected over lens: weight blendshape heavily
     eyeClosed = blinkBlendshape > blendThresh || (earSaysClosed && blinkBlendshape > 0.28);
+  } else if (options.lowLightOrGlasses && options.fusionMode === 'AND') {
+    // Low/medium light with normal eyeglasses: blendshape often hovers 0.30-0.50 during closure
+    eyeClosed =
+      (earSaysClosed && blinkBlendshape > 0.3) ||
+      opennessRatio < options.opennessRatioThreshold - 0.08 ||
+      blinkBlendshape > 0.5;
   } else {
     switch (options.fusionMode) {
       case 'AND':
