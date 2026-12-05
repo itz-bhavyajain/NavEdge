@@ -58,6 +58,10 @@ const DEFAULT_SETTINGS: EdgeSettings = {
   audioCoughEnabled: false,
   coughSensitivity: COUGH_THRESHOLDS.defaultSensitivity,
   voiceLanguage: 'en-IN',
+  enhancementMode: 'auto',
+  screenFillLight: false,
+  lightingStressMode: 'NORMAL',
+  lightingStressGlare: false,
 };
 
 function loadSavedSettings(): EdgeSettings {
@@ -71,6 +75,8 @@ function loadSavedSettings(): EdgeSettings {
       // Never persist backupMode or audioCoughEnabled (mic requires explicit user toggle)
       backupMode: false,
       audioCoughEnabled: false,
+      lightingStressMode: 'NORMAL',
+      lightingStressGlare: false,
     };
   } catch {
     return DEFAULT_SETTINGS;

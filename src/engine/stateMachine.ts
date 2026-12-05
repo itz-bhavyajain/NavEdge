@@ -47,6 +47,10 @@ export interface DmsFrameInput {
   eyeOverlapRatio?: number;
   handInLowerFrame?: boolean;
   coughActive?: boolean;
+  eyeHoldMultiplier?: number;
+  allowEyeUrgent?: boolean;
+  allowEyeAlerts?: boolean;
+  allowYawnAlerts?: boolean;
 }
 
 export interface DmsAlertDecision {
@@ -716,7 +720,16 @@ export class DmsStateMachine {
       : NO_FACE_THRESHOLDS_SEC.bannerAfter;
 
     // 10. Determine candidate alert tier
-    const eyeTiers = getScaledEyeClosureTiers(input.microsleepHoldSec);
+    const baseEyeTiers = getScaledEyeClosureTiers(input.microsleepHoldSec);
+    const eyeHoldMult = input.eyeHoldMultiplier ?? 1;
+    const eyeTiers = {
+      tier1Chime: baseEyeTiers.tier1Chime * eyeHoldMult,
+      tier2Voice: baseEyeTiers.tier2Voice * eyeHoldMult,
+      tier3Urgent: baseEyeTiers.tier3Urgent * eyeHoldMult,
+    };
+    const allowEyeAlerts = input.allowEyeAlerts ?? true;
+    const allowEyeUrgent = allowEyeAlerts && (input.allowEyeUrgent ?? true);
+    const allowYawnAlerts = input.allowYawnAlerts ?? true;
     const effectiveEyeClosedSec = eyeClosureFrozenByYawn ? 0 : eyeClosureDurationSec;
     const parkingSilencesChime = Boolean(input.parkingMode);
 
@@ -741,7 +754,7 @@ export class DmsStateMachine {
           (eyesCoveredDurationSec - EYES_COVERED_THRESHOLDS_SEC.tier3Urgent) * 1000,
         category: 'DROWSINESS',
       };
-    } else if (effectiveEyeClosedSec >= eyeTiers.tier3Urgent) {
+    } else if (allowEyeUrgent && effectiveEyeClosedSec >= eyeTiers.tier3Urgent) {
       candidateAlert = {
         level: 'URGENT',
         message: 'Wake up! Pull over safely immediately',
@@ -793,7 +806,7 @@ export class DmsStateMachine {
           (eyesCoveredDurationSec - EYES_COVERED_THRESHOLDS_SEC.tier2Voice) * 1000,
         category: 'DROWSINESS',
       };
-    } else if (effectiveEyeClosedSec >= eyeTiers.tier2Voice) {
+    } else if (allowEyeAlerts && effectiveEyeClosedSec >= eyeTiers.tier2Voice) {
       candidateAlert = {
         level: 'VOICE',
         message: 'Fatigue detected, consider a short break',
@@ -838,7 +851,7 @@ export class DmsStateMachine {
         eventToAlertLatencyMs: (sideDurationSec - distTimings.side.tier2Voice) * 1000,
         category: 'DISTRACTION',
       };
-    } else if (input.yawnTriggered) {
+    } else if (input.yawnTriggered && allowYawnAlerts) {
       if (this.yawnTimestamps.length >= 2) {
         candidateAlert = {
           level: 'VOICE',
@@ -853,7 +866,7 @@ export class DmsStateMachine {
           detail: 'Monitoring yawn frequency — alert triggers on 2+ yawns within 10 min',
         });
       }
-    } else if (probableYawnTriggered) {
+    } else if (probableYawnTriggered && allowYawnAlerts) {
       if (this.yawnTimestamps.length >= 2) {
         candidateAlert = {
           level: 'VOICE',
@@ -877,7 +890,7 @@ export class DmsStateMachine {
           (eyesCoveredDurationSec - EYES_COVERED_THRESHOLDS_SEC.tier1Chime) * 1000,
         category: 'DROWSINESS',
       };
-    } else if (effectiveEyeClosedSec >= eyeTiers.tier1Chime) {
+    } else if (allowEyeAlerts && effectiveEyeClosedSec >= eyeTiers.tier1Chime) {
       candidateAlert = {
         level: 'CHIME',
         message: 'Extended eye closure detected',

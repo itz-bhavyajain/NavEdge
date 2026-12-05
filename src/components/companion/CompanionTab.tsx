@@ -14,6 +14,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { useEdge } from '../../state/EdgeContext';
+import { loadRobustnessMatrix } from '../../engine/robustnessMatrix';
 
 export const CompanionTab: React.FC = () => {
   const { state } = useEdge();
@@ -25,6 +26,9 @@ export const CompanionTab: React.FC = () => {
     state.metrics.suppressedFalseAlarms + state.road.suppressedCutIns + state.mesh.spoofsBlocked;
 
   const currentTier = score >= 90 ? 'Gold' : score >= 80 ? 'Silver' : 'Standard';
+
+  const matrix = loadRobustnessMatrix();
+  const matrixCells = Object.values(matrix.cells);
 
   const exportEvidence = () => {
     const hasCabinMeasured = state.metrics.avgLatencyMs > 0;
@@ -38,6 +42,7 @@ export const CompanionTab: React.FC = () => {
         framesProcessedInRam: state.metrics.framesProcessed,
       },
       drowsinessBenchmark: bench,
+      robustnessMatrix: matrix,
       cabinMetrics: {
         avgLatencyMs: hasCabinMeasured ? state.metrics.avgLatencyMs : null,
         p95LatencyMs: hasCabinMeasured ? state.metrics.p95LatencyMs : null,
@@ -209,6 +214,35 @@ export const CompanionTab: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Compact Robustness Matrix Evidence Card */}
+              <div className="sm:col-span-2 p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-cockpit-text">
+                    Measured by Lighting Condition on the Demo Device
+                  </span>
+                  <span className="font-mono text-[11px] text-cockpit-cyan">
+                    {matrixCells.length > 0
+                      ? `${matrixCells.length} condition cell(s) recorded`
+                      : 'No matrix runs yet (run in /admin)'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-cockpit-muted font-mono">
+                  {matrix.weakestSummary}
+                </div>
+                {matrixCells.length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-[11px] font-mono">
+                    {matrixCells.slice(0, 6).map((c) => (
+                      <span
+                        key={`${c.conditionKey}-${c.taskId}`}
+                        className="px-2 py-0.5 rounded bg-cockpit-card border border-cockpit-border text-cockpit-text"
+                      >
+                        {c.lighting}/{c.eyewear} {c.taskId}: {c.passRatePct}%
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* 1. Drowsiness Accuracy / F1 + False Alerts / Hour */}
               <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
                 <div className="flex items-center justify-between text-xs text-cockpit-muted">
