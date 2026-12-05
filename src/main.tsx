@@ -7,12 +7,21 @@ import { PrivacyGuard } from './privacy/PrivacyGuard';
 // Enforce RAM-only zero-frame-storage policy at module boot
 PrivacyGuard.install();
 
-// Register offline-first Service Worker so app shell, WASM & model work offline after first load
+// Register Service Worker only in production; in dev unregister any stale registrations
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Non-fatal in environments without SW support
-    });
+    if (import.meta.env.PROD) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Non-fatal in environments without SW support
+      });
+    } else {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {
+          // Ignore
+        });
+    }
   });
 }
 

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type CameraStatus = 'idle' | 'requesting' | 'active' | 'error';
 
-export function useCamera() {
+export function useCamera(onStreamEnded?: () => void) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const onStreamEndedRef = useRef(onStreamEnded);
+  onStreamEndedRef.current = onStreamEnded;
   const [status, setStatus] = useState<CameraStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -42,6 +44,15 @@ export function useCamera() {
       });
 
       streamRef.current = stream;
+      stream.getVideoTracks().forEach((track) => {
+        track.addEventListener('ended', () => {
+          setStatus('error');
+          setErrorMessage(
+            'Live camera stream ended unexpectedly. Switched to Demo Backup Mode.',
+          );
+          onStreamEndedRef.current?.();
+        });
+      });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();

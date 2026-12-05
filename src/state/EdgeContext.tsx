@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useReducer } from 'react';
-import type { EdgeAction, EdgeSettings, EdgeState } from '../types/edge';
+import type { BenchmarkSummary, EdgeAction, EdgeSettings, EdgeState } from '../types/edge';
 import {
   COUGH_THRESHOLDS,
   DEFAULT_EAR_BASELINE,
@@ -10,6 +10,34 @@ import {
 } from '../engine/thresholds';
 
 const SETTINGS_STORAGE_KEY = 'suzuki_edge_plus_settings_v1';
+const BENCHMARK_STORAGE_KEY = 'suzuki_edge_benchmark_v1';
+
+function loadSavedBenchmark(): BenchmarkSummary {
+  const empty: BenchmarkSummary = {
+    f1Score: null,
+    accuracy: null,
+    falseAlertsPerHour: null,
+    avgLatencyMs: null,
+    p95LatencyMs: null,
+    lastRecordedAt: null,
+  };
+  try {
+    const raw = localStorage.getItem(BENCHMARK_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<BenchmarkSummary>;
+    return {
+      f1Score: typeof parsed.f1Score === 'number' ? parsed.f1Score : null,
+      accuracy: typeof parsed.accuracy === 'number' ? parsed.accuracy : null,
+      falseAlertsPerHour:
+        typeof parsed.falseAlertsPerHour === 'number' ? parsed.falseAlertsPerHour : null,
+      avgLatencyMs: typeof parsed.avgLatencyMs === 'number' ? parsed.avgLatencyMs : null,
+      p95LatencyMs: typeof parsed.p95LatencyMs === 'number' ? parsed.p95LatencyMs : null,
+      lastRecordedAt: typeof parsed.lastRecordedAt === 'number' ? parsed.lastRecordedAt : null,
+    };
+  } catch {
+    return empty;
+  }
+}
 
 const DEFAULT_SETTINGS: EdgeSettings = {
   voiceAlertsOn: true,
@@ -79,14 +107,7 @@ function createInitialState(): EdgeState {
     settings: loadSavedSettings(),
     driverState: 'NO_FACE',
     delegate: 'INITIALIZING',
-    benchmarkSummary: {
-      f1Score: null,
-      accuracy: null,
-      falseAlertsPerHour: null,
-      avgLatencyMs: null,
-      p95LatencyMs: null,
-      lastRecordedAt: null,
-    },
+    benchmarkSummary: loadSavedBenchmark(),
     sessionStartMs: Date.now(),
     vehicle: {
       speedKmh: 45,
@@ -250,6 +271,11 @@ function edgeReducer(state: EdgeState, action: EdgeAction): EdgeState {
     }
 
     case 'SET_BENCHMARK_SUMMARY':
+      try {
+        localStorage.setItem(BENCHMARK_STORAGE_KEY, JSON.stringify(action.payload));
+      } catch {
+        // Ignore storage errors
+      }
       return { ...state, benchmarkSummary: action.payload };
 
     case 'UPDATE_ROAD':

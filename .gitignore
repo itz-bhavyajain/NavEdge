@@ -6,3 +6,4 @@ dist/
 .DS_Store
 Thumbs.db
 *.mp4
+tsconfig.tsbuildinfo

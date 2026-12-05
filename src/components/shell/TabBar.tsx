@@ -15,9 +15,9 @@ const TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'dms', label: 'Cabin DMS (Live AI)', hotkey: '1', badge: 'LIVE AI', icon: Eye },
-  { id: 'road', label: 'Road Vision (TTC + IMU)', hotkey: '2', badge: 'MODULE 2', icon: CarFront },
-  { id: 'mesh', label: 'V2V / V2I Mesh', hotkey: '3', badge: 'MODULE 3', icon: Radio },
-  { id: 'companion', label: 'Companion & Benchmarks', hotkey: '4', badge: 'MODULE 3', icon: Smartphone },
+  { id: 'road', label: 'Road Vision (TTC + IMU)', hotkey: '2', badge: 'LIVE AI / SIM', icon: CarFront },
+  { id: 'mesh', label: 'V2V / V2I Mesh', hotkey: '3', badge: 'SIMULATED', icon: Radio },
+  { id: 'companion', label: 'Companion & Benchmarks', hotkey: '4', badge: 'EVIDENCE', icon: Smartphone },
 ];
 
 export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {

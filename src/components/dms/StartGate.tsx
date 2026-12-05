@@ -1,5 +1,6 @@
 import React from 'react';
 import { Play, ShieldCheck, Cpu, Volume2, Keyboard } from 'lucide-react';
+import { PreFlightCheck } from '../shell/PreFlightCheck';
 
 interface StartGateProps {
   onStart: () => void;
@@ -10,7 +11,7 @@ export const StartGate: React.FC<StartGateProps> = ({ onStart }) => {
     <div className="cockpit-card-active p-8 lg:p-12 max-w-3xl mx-auto my-8 text-center space-y-6">
       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cockpit-cyan/15 border border-cockpit-cyan/40 text-cockpit-cyan text-xs font-semibold uppercase tracking-wider">
         <Cpu className="w-3.5 h-3.5" />
-        <span>On-Device Edge AI • Module 1 Live PoC</span>
+        <span>On-Device Edge AI • Cabin DMS [LIVE AI]</span>
       </div>
 
       <div className="space-y-2">
@@ -63,6 +64,8 @@ export const StartGate: React.FC<StartGateProps> = ({ onStart }) => {
           <span>START DEMO</span>
         </button>
       </div>
+
+      <PreFlightCheck compact />
 
       <div className="pt-2 border-t border-cockpit-border/70 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-cockpit-muted">
         <span className="inline-flex items-center gap-1.5 text-cockpit-text font-medium">

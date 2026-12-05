@@ -22,8 +22,10 @@ export const CompanionTab: React.FC = () => {
   const currentTier = score >= 90 ? 'Gold' : score >= 80 ? 'Silver' : 'Standard';
 
   const exportEvidence = () => {
+    const hasCabinMeasured = state.metrics.avgLatencyMs > 0;
     const payload = {
       exportedAt: new Date().toISOString(),
+      note: 'measured on demo device',
       project: 'Suzuki Connect Edge+ (Team NavEdge)',
       privacy: {
         framesWrittenToDisk: state.metrics.framesSavedToDisk,
@@ -32,14 +34,15 @@ export const CompanionTab: React.FC = () => {
       },
       drowsinessBenchmark: bench,
       cabinMetrics: {
-        avgLatencyMs: state.metrics.avgLatencyMs,
-        p95LatencyMs: state.metrics.p95LatencyMs,
-        fps: state.metrics.fps,
+        avgLatencyMs: hasCabinMeasured ? state.metrics.avgLatencyMs : null,
+        p95LatencyMs: hasCabinMeasured ? state.metrics.p95LatencyMs : null,
+        fps: hasCabinMeasured ? state.metrics.fps : null,
         totalAlerts: state.metrics.totalAlerts,
         suppressedFalseAlarms: state.metrics.suppressedFalseAlarms,
       },
       roadMetrics: {
-        roadLatencyMs: state.road.roadLatencyMs,
+        source: state.road.source,
+        roadLatencyMs: state.road.source !== 'SIMULATOR' ? state.road.roadLatencyMs : null,
         suppressedCutIns: state.road.suppressedCutIns,
         defensiveBrakesExecuted: state.road.defensiveBrakesCount,
       },
@@ -185,35 +188,72 @@ export const CompanionTab: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* 1. Drowsiness Accuracy / F1 */}
+              {/* 1. Drowsiness Accuracy / F1 + False Alerts / Hour */}
               <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
-                <div className="text-xs text-cockpit-muted">Drowsiness Accuracy / F1</div>
+                <div className="flex items-center justify-between text-xs text-cockpit-muted">
+                  <span>Drowsiness Accuracy / F1</span>
+                  <span className="font-mono text-cockpit-amber">
+                    FA/hr:{' '}
+                    {bench.falseAlertsPerHour !== null ? `${bench.falseAlertsPerHour}` : '--'}
+                  </span>
+                </div>
                 <div className="text-2xl font-mono font-bold text-cockpit-cyan tabular-nums">
                   {bench.accuracy !== null ? `${bench.accuracy}% / ${bench.f1Score}%` : '-- / --'}
                 </div>
                 <div className="text-[11px] text-cockpit-muted">
                   {bench.lastRecordedAt
-                    ? `Measured ${new Date(bench.lastRecordedAt).toLocaleTimeString()}`
-                    : 'Run Session Recorder in /admin • Session alerts: ' + state.metrics.totalAlerts}
+                    ? `Measured ${new Date(bench.lastRecordedAt).toLocaleDateString()} ${new Date(bench.lastRecordedAt).toLocaleTimeString()}`
+                    : 'Run Benchmark Recorder in /admin to measure'}
                 </div>
               </div>
 
-              {/* 2. Demo-Device Latency */}
+              {/* 2. Demo-Device Latency (Cabin FaceLandmarker ONLY) */}
               <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
-                <div className="text-xs text-cockpit-muted">Demo-Device Latency (Avg / P95)</div>
+                <div className="flex items-center justify-between text-xs text-cockpit-muted">
+                  <span>Demo-Device Latency (Avg / P95)</span>
+                  <span className="px-1.5 py-0.5 rounded bg-cockpit-emerald/15 text-cockpit-emerald font-mono text-[10px]">
+                    [LIVE AI]
+                  </span>
+                </div>
                 <div className="text-2xl font-mono font-bold text-cockpit-emerald tabular-nums">
                   {state.metrics.avgLatencyMs > 0
                     ? `${state.metrics.avgLatencyMs} / ${state.metrics.p95LatencyMs} ms`
-                    : `${state.road.roadLatencyMs} ms (Road)`}
+                    : '-- / --'}
                 </div>
                 <div className="text-[11px] text-cockpit-muted">
-                  Target: &lt; 50 ms Production Edge NPU [PROPOSED]
+                  {state.metrics.avgLatencyMs > 0
+                    ? 'Measured FaceLandmarker • Target: < 50 ms Edge NPU [PROPOSED]'
+                    : 'Start Cabin DMS camera to measure FaceLandmarker latency'}
                 </div>
               </div>
 
-              {/* 3. False Alerts Suppressed */}
+              {/* 3. Road Detector Latency (Separate row) */}
               <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
-                <div className="text-xs text-cockpit-muted">False Alerts Suppressed (All Modules)</div>
+                <div className="flex items-center justify-between text-xs text-cockpit-muted">
+                  <span>Road Detector Latency</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                      state.road.source !== 'SIMULATOR'
+                        ? 'bg-cockpit-emerald/15 text-cockpit-emerald'
+                        : 'bg-cockpit-amber/15 text-cockpit-amber'
+                    }`}
+                  >
+                    {state.road.source !== 'SIMULATOR' ? '[LIVE AI]' : '[SIMULATED SCENE]'}
+                  </span>
+                </div>
+                <div className="text-2xl font-mono font-bold text-cockpit-cyan tabular-nums">
+                  {state.road.roadLatencyMs > 0 ? `${state.road.roadLatencyMs} ms` : '--'}
+                </div>
+                <div className="text-[11px] text-cockpit-muted">
+                  {state.road.source !== 'SIMULATOR'
+                    ? 'EfficientDet-Lite0 INT8 on video/camera'
+                    : 'Simulated 60 FPS scene • Open Road Vision to measure'}
+                </div>
+              </div>
+
+              {/* 4. Filtered False Alarms (Separate Card) */}
+              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-border space-y-1">
+                <div className="text-xs text-cockpit-muted">Filtered False Alarms</div>
                 <div className="text-2xl font-mono font-bold text-cockpit-emerald tabular-nums">
                   {totalSuppressedAll}
                 </div>
@@ -222,8 +262,8 @@ export const CompanionTab: React.FC = () => {
                 </div>
               </div>
 
-              {/* 4. Privacy Verification */}
-              <div className="p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-emerald/35 space-y-1">
+              {/* 5. Privacy Verification */}
+              <div className="sm:col-span-2 p-4 rounded-xl bg-cockpit-bg/75 border border-cockpit-emerald/35 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs text-cockpit-emerald font-medium">
                   <ShieldCheck className="w-4 h-4" />
                   <span>PrivacyGuard Verification</span>

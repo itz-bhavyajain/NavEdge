@@ -30,7 +30,8 @@ import { DetectionsChips } from './components/dms/DetectionsChips';
 import { DriverStateCard } from './components/dms/DriverStateCard';
 import { CalibrationPanel } from './components/dms/CalibrationPanel';
 import { EventLog } from './components/dms/EventLog';
-import { BackupControls, useBackupScenario } from './components/dms/BackupSimulator';
+import { BackupControls } from './components/dms/BackupSimulator';
+import { useBackupScenario } from './components/dms/useBackupScenario';
 import {
   BenchmarkRecorder,
   type BenchmarkSample,
@@ -43,6 +44,9 @@ import { DriverDetectionsSimple } from './components/driver/DriverDetectionsSimp
 import { AttentionBar } from './components/driver/AttentionBar';
 import { DriverVehicleBar } from './components/driver/DriverVehicleBar';
 import { PoseTrainingStudio } from './components/admin/PoseTrainingStudio';
+import { ModelLicenseCard } from './components/admin/ModelLicenseCard';
+import { PreFlightCheck } from './components/shell/PreFlightCheck';
+import { TabErrorBoundary } from './components/shell/TabErrorBoundary';
 import { RoadVisionTab } from './components/road/RoadVisionTab';
 import { MeshTab } from './components/mesh/MeshTab';
 import { CompanionTab } from './components/companion/CompanionTab';
@@ -93,7 +97,45 @@ const EdgeCockpit: React.FC = () => {
   const benchRecordingRef = useRef(false);
   const benchGtRef = useRef<GroundTruthClass>('NORMAL');
 
-  const { videoRef, errorMessage: cameraError, startCamera } = useCamera();
+  const handleCameraStreamEnded = useCallback(() => {
+    dispatch({ type: 'UPDATE_SETTINGS', payload: { backupMode: true } });
+    setErrorBanner('Live camera stream ended unexpectedly — switched to Demo Backup Mode.');
+    dispatch({
+      type: 'PUSH_EVENT',
+      payload: {
+        module: 'SYSTEM',
+        severity: 'INFO',
+        title: 'Camera stream ended — switched to Demo Backup Mode',
+        detail: 'Use Retry live camera to reconnect.',
+        latencyMs: null,
+        suppressedByFilter: false,
+      },
+    });
+  }, [dispatch]);
+
+  const { videoRef, errorMessage: cameraError, startCamera } = useCamera(handleCameraStreamEnded);
+
+  // Global unhandled promise rejection resilience
+  useEffect(() => {
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+      const reason =
+        event.reason instanceof Error ? event.reason.message : String(event.reason ?? 'Unknown error');
+      dispatch({
+        type: 'PUSH_EVENT',
+        payload: {
+          module: 'SYSTEM',
+          severity: 'INFO',
+          title: 'Recovered background promise rejection',
+          detail: reason.slice(0, 140),
+          latencyMs: null,
+          suppressedByFilter: false,
+        },
+      });
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+  }, [dispatch]);
   const {
     landmarkerRef,
     stage: modelStage,
@@ -585,8 +627,9 @@ const EdgeCockpit: React.FC = () => {
 
       <main className="flex-1">
         {activeTab === 'dms' && (
-          <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
-            {!demoStarted ? (
+          <TabErrorBoundary tabName="Cabin DMS">
+            <div className="max-w-[1920px] mx-auto p-4 lg:p-6">
+              {!demoStarted ? (
               <StartGate onStart={handleStartDemo} />
             ) : routeMode === 'driver' ? (
               /* === MAIN DRIVER VIEW (/) — Clean Automotive OEM Cockpit === */
@@ -673,16 +716,31 @@ const EdgeCockpit: React.FC = () => {
                     groundTruthRef={benchGtRef}
                   />
 
+                  <PreFlightCheck />
+                  <ModelLicenseCard />
                   <EventLog />
                 </div>
               </div>
             )}
-          </div>
+            </div>
+          </TabErrorBoundary>
         )}
 
-        {activeTab === 'road' && <RoadVisionTab routeMode={routeMode} />}
-        {activeTab === 'mesh' && <MeshTab routeMode={routeMode} />}
-        {activeTab === 'companion' && <CompanionTab />}
+        {activeTab === 'road' && (
+          <TabErrorBoundary tabName="Road Vision">
+            <RoadVisionTab routeMode={routeMode} />
+          </TabErrorBoundary>
+        )}
+        {activeTab === 'mesh' && (
+          <TabErrorBoundary tabName="V2V / V2I Mesh">
+            <MeshTab routeMode={routeMode} />
+          </TabErrorBoundary>
+        )}
+        {activeTab === 'companion' && (
+          <TabErrorBoundary tabName="Companion & Benchmarks">
+            <CompanionTab />
+          </TabErrorBoundary>
+        )}
       </main>
     </UrgentFrame>
   );

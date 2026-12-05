@@ -52,10 +52,22 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
   const { state } = useEdge();
   const [now, setNow] = useState(() => Date.now());
 
+  const [offlineReady, setOfflineReady] = useState(false);
+
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (routeMode !== 'admin' || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        setOfflineReady(Boolean(import.meta.env.PROD && reg?.active));
+      })
+      .catch(() => setOfflineReady(false));
+  }, [routeMode]);
 
   const clockStr = new Date(now).toLocaleTimeString('en-IN', {
     hour12: false,
@@ -65,7 +77,17 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
   });
   const sessionStr = formatDuration(now - state.sessionStartMs);
 
-  const chip = STATE_STYLES[state.driverState];
+  const isCameraIdle =
+    state.driverState === 'NO_FACE' &&
+    state.metrics.framesProcessed === 0 &&
+    !state.settings.backupMode;
+  const chip = isCameraIdle
+    ? {
+        label: 'Camera idle',
+        classes: 'bg-white/5 border-cockpit-border text-cockpit-muted',
+        icon: EyeOff,
+      }
+    : STATE_STYLES[state.driverState];
   const ChipIcon = chip.icon;
 
   return (
@@ -88,6 +110,22 @@ export const Header: React.FC<HeaderProps> = ({ onOpenPrivacy, routeMode, synced
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto">
+          {routeMode === 'admin' && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium ${
+                offlineReady
+                  ? 'bg-cockpit-emerald/15 border-cockpit-emerald/40 text-cockpit-emerald'
+                  : 'bg-white/5 border-cockpit-border text-cockpit-muted'
+              }`}
+              title={
+                offlineReady
+                  ? 'Production Service Worker active'
+                  : 'Run npm run build && npm run preview for offline SW'
+              }
+            >
+              <span>{offlineReady ? 'Offline ready' : 'Dev (SW off)'}</span>
+            </span>
+          )}
           {routeMode === 'admin' && syncedAt !== null && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cockpit-emerald/15 border border-cockpit-emerald/40 text-cockpit-emerald text-xs font-medium">
               <CheckCircle2 className="w-3.5 h-3.5" />

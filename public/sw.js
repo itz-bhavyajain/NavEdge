@@ -1,4 +1,4 @@
-const CACHE_NAME = 'suzuki-edge-plus-v3';
+const CACHE_NAME = '__BUILD_VERSION__';
 
 const CORE_ASSETS = [
   '/',
@@ -15,14 +15,34 @@ const CORE_ASSETS = [
   '/wasm/vision_wasm_nosimd_internal.wasm',
 ];
 
+function isCacheableStaticPath(pathname) {
+  return (
+    pathname.startsWith('/models/') ||
+    pathname.startsWith('/wasm/') ||
+    pathname.startsWith('/assets/') ||
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/favicon.svg'
+  );
+}
+
+function isDevOrHmrPath(pathname, search) {
+  return (
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/@vite') ||
+    pathname.startsWith('/@react-refresh') ||
+    pathname.startsWith('/node_modules/') ||
+    pathname.includes('.hot-update.') ||
+    search.includes('t=')
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Cache each individually so one missing optional file never aborts the whole SW install
       await Promise.allSettled(
         CORE_ASSETS.map((url) =>
           cache.add(url).catch(() => {
-            // Ignore if asset not present during dev
+            // Ignore optional/missing assets
           }),
         ),
       );
@@ -33,13 +53,12 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((oldKey) => caches.delete(oldKey)),
-      ),
-    ).then(() => self.clients.claim()),
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((oldKey) => caches.delete(oldKey))),
+      )
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -49,8 +68,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (isDevOrHmrPath(url.pathname, url.search)) return;
 
-  // Navigation requests: network first, fall back to cached index.html
+  // Navigation requests: network-first, fall back to cached index.html
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -64,17 +84,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets, WASM, models, Vite bundles: cache-first, then network & cache
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return response;
-      });
-    }),
-  );
+  // Cache-first ONLY for /models, /wasm, and hashed /assets
+  if (isCacheableStaticPath(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        });
+      }),
+    );
+  }
 });

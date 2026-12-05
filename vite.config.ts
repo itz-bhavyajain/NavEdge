@@ -1,8 +1,25 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
+function swBuildVersionPlugin(): Plugin {
+  const buildVersion = `suzuki-edge-plus-${Date.now()}`;
+  return {
+    name: 'sw-build-version',
+    apply: 'build',
+    closeBundle() {
+      const distSw = path.resolve(__dirname, 'dist', 'sw.js');
+      if (fs.existsSync(distSw)) {
+        const src = fs.readFileSync(distSw, 'utf8');
+        fs.writeFileSync(distSw, src.replace(/__BUILD_VERSION__/g, buildVersion), 'utf8');
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), swBuildVersionPlugin()],
   server: {
     port: 5173,
     headers: {
